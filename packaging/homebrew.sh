@@ -35,7 +35,7 @@ class Hippo < Formula
     bash_completion.install "completions/hippo.bash" => "hippo"
     zsh_completion.install "completions/_hippo"
     fish_completion.install "completions/hippo.fish"
-    man1.install "man/hippo.1"
+    man1.install Dir["man/*.1"]
   end
 
   test do

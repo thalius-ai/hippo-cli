@@ -42,6 +42,9 @@ main="$out/hippo"
 mkdir -p "$main/bin"
 cp "$root/packaging/npm/hippo/bin/hippo.js" "$main/bin/hippo.js"
 cp "$root/README.md" "$root/LICENSE" "$main/"
+mkdir -p "$main/man"
+tar -xzf "$dist/hippo-$version-linux-x64.tar.gz" -C "$main/man" --strip-components 2 "hippo-$version-linux-x64/man"
+man_list="$(cd "$main" && ls man/*.1 | sed 's#.*#"./&"#' | paste -sd, -)"
 cat > "$main/package.json" <<EOF
 {
   "name": "@thalius/hippo",
@@ -51,7 +54,8 @@ cat > "$main/package.json" <<EOF
   "homepage": "https://www.thalius.ai/developers",
   "repository": { "type": "git", "url": "git+https://github.com/thalius-ai/hippo-cli.git" },
   "bin": { "hippo": "bin/hippo.js" },
-  "files": ["bin/hippo.js", "README.md", "LICENSE"],
+  "files": ["bin/hippo.js", "man", "README.md", "LICENSE"],
+  "man": [${man_list}],
   "engines": { "node": ">=18" },
   "optionalDependencies": { ${optional%,} }
 }
