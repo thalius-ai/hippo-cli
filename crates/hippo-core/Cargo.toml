@@ -1,0 +1,27 @@
+[package]
+name = "hippo-core"
+description = "Hippocampus API client, sign-in and token storage shared by the hippo CLI and apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+directories.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+# The macOS Keychain. On Linux the sign-in lives in a 0600 file (as gh, gcloud and
+# kubectl do): the Secret Service client crates currently fail the cargo-deny audit.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util"] }

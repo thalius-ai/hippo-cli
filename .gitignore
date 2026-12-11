@@ -1,0 +1,6 @@
+/target
+/dist
+/debs
+/npm-out
+/apt-repo
+*.tmp
