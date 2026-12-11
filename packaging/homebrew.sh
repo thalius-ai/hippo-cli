@@ -4,7 +4,7 @@
 # Without HOMEBREW_TAP_TOKEN it only prints the formula.
 set -euo pipefail
 version="$1"; dist="$2"
-base="https://github.com/thalius-ai/hippo-apps/releases/download/v$version"
+base="https://github.com/thalius-ai/hippo-cli/releases/download/v$version"
 sha() { sha256sum "$dist/hippo-$version-$1.tar.gz" | cut -d" " -f1; }
 
 formula="$(cat <<EOF

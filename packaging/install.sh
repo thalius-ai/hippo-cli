@@ -1,11 +1,11 @@
 #!/bin/sh
 # hippo installer for macOS and Linux:
-#   curl -fsSL https://github.com/thalius-ai/hippo-apps/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh | sh
 # Downloads the release archive, checks its SHA-256 against SHA256SUMS, and installs
 # to ~/.local/bin (or $HIPPO_INSTALL_DIR). Nothing runs as root.
 set -eu
 
-repo="thalius-ai/hippo-apps"
+repo="thalius-ai/hippo-cli"
 version="${HIPPO_VERSION:-latest}"
 dir="${HIPPO_INSTALL_DIR:-$HOME/.local/bin}"
 

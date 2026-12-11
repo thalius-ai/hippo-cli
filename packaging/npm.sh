@@ -29,7 +29,7 @@ for p in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
   "version": "$version",
   "description": "hippo binary for $p. Install @thalius/hippo instead.",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/thalius-ai/hippo-apps.git" },
+  "repository": { "type": "git", "url": "git+https://github.com/thalius-ai/hippo-cli.git" },
   "os": ["$os"],
   "cpu": ["$cpu"],
   "files": ["bin/hippo", "LICENSE"]
@@ -49,7 +49,7 @@ cat > "$main/package.json" <<EOF
   "description": "Hippocampus in your terminal: search, import and browse your workspace's documents",
   "license": "MIT",
   "homepage": "https://www.thalius.ai/developers",
-  "repository": { "type": "git", "url": "git+https://github.com/thalius-ai/hippo-apps.git" },
+  "repository": { "type": "git", "url": "git+https://github.com/thalius-ai/hippo-cli.git" },
   "bin": { "hippo": "bin/hippo.js" },
   "files": ["bin/hippo.js", "README.md", "LICENSE"],
   "engines": { "node": ">=18" },

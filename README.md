@@ -9,7 +9,7 @@ Hippocampus in your terminal. Sign in, search your workspace's documents, import
 | Homebrew (macOS, Linux) | `brew install thalius-ai/tap/hippo` |
 | npm (Node 18+) | `npm install -g @thalius/hippo` |
 | apt (Ubuntu, Debian) | see below |
-| Script | `curl -fsSL https://github.com/thalius-ai/hippo-apps/releases/latest/download/install.sh \| sh` |
+| Script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` |
 
 apt, once:
 

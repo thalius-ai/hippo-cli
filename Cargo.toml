@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 authors = ["Thalius AI AB"]
-repository = "https://github.com/thalius-ai/hippo-apps"
+repository = "https://github.com/thalius-ai/hippo-cli"
 homepage = "https://www.thalius.ai/developers"
 
 [workspace.dependencies]
