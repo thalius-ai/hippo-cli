@@ -188,20 +188,21 @@ pub async fn credits(client: &Client, json_out: bool) -> anyhow::Result<()> {
     };
     row("Plan", p.plan);
     row("Credits left", p.credits.map(|c| bold(&c)));
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_i64).map(model::thousands);
     row(
         "Used",
-        text(&m, &["spent"]).map(|s| {
+        num(&m, "spent").map(|s| {
             format!(
                 "{s} this period ({}% of {})",
                 text(&m, &["percent_used"]).unwrap_or_default(),
-                text(&m, &["total_granted"]).unwrap_or_default()
+                num(&m, "total_granted").unwrap_or_default()
             )
         }),
     );
     row("Renews", text(&m, &["renews_at"]));
     let pages = match (
-        text(&v, &["corpus_pages_used"]),
-        v.get("limits").and_then(|l| text(l, &["corpus_pages"])),
+        num(&v, "corpus_pages_used"),
+        v.get("limits").and_then(|l| num(l, "corpus_pages")),
     ) {
         (Some(u), Some(l)) => Some(format!("{u} of {l}")),
         (Some(u), None) => Some(u),

@@ -226,7 +226,12 @@ fn search(f: &mut Frame, area: Rect, app: &App) {
     let mut state = ListState::default().with_selected(Some(app.hit_sel));
     let list = List::new(items)
         .block(panel(&format!("{} extracts", app.hits.len()), !app.editing))
-        .highlight_style(Style::new().bg(Color::DarkGray));
+        .highlight_style(
+            Style::new()
+                .bg(Color::Indexed(236))
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▌");
     f.render_stateful_widget(list, left, &mut state);
 
     if let Some(h) = app.hits.get(app.hit_sel) {

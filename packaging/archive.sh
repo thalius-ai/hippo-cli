@@ -17,7 +17,7 @@ mkdir -p "$gen/completions" "$gen/man"
 "$host_bin" completions bash > "$gen/completions/hippo.bash"
 "$host_bin" completions zsh  > "$gen/completions/_hippo"
 "$host_bin" completions fish > "$gen/completions/hippo.fish"
-"$host_bin" man > "$gen/man/hippo.1"
+"$host_bin" man --dir "$gen/man"
 
 for platform in macos-universal linux-x64 linux-arm64; do
   src="$bins/$platform/hippo"

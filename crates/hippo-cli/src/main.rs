@@ -1,5 +1,6 @@
 mod commands;
 mod ingest;
+mod man;
 mod model;
 mod output;
 mod tui;
@@ -24,6 +25,10 @@ Environment:
   NO_COLOR                         no colours";
 
 /// Hippocampus in your terminal: search, import and browse your workspace's documents.
+///
+/// hippo is the command-line client for Hippocampus, the shared memory of your team's documents.
+/// It signs in as you, sees exactly what you can see in the web app, and works the same in scripts
+/// (--json, stable exit codes) and in the full-screen app, hippo cli.
 #[derive(Parser)]
 #[command(name = "hippo", version, about, after_help = AFTER_HELP, propagate_version = true)]
 struct Cli {
@@ -135,9 +140,13 @@ enum Command {
     },
     /// Print shell completions (bash, zsh, fish, elvish, powershell).
     Completions { shell: Shell },
-    /// Print the man page.
+    /// Print the man page, or write all man pages into a folder.
     #[command(hide = true)]
-    Man,
+    Man {
+        /// Write hippo.1 and one page per command here.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -150,11 +159,15 @@ fn main() -> ExitCode {
             clap_complete::generate(*shell, &mut Cli::command(), "hippo", &mut std::io::stdout());
             return ExitCode::SUCCESS;
         }
-        Command::Man => {
-            let man = clap_mangen::Man::new(Cli::command());
-            return match man.render(&mut std::io::stdout()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(_) => ExitCode::FAILURE,
+        Command::Man { dir } => {
+            let res = match dir {
+                Some(d) => man::write_all(Cli::command(), d),
+                None => man::render_main(Cli::command(), &mut std::io::stdout()),
+            };
+            return if res.is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
             };
         }
         _ => {}
@@ -225,7 +238,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Api { method, path, data } => {
             commands::api(&client, &method, &path, data.as_deref()).await
         }
-        Command::Completions { .. } | Command::Man => Ok(()),
+        Command::Completions { .. } | Command::Man { .. } => Ok(()),
     }
 }
 

@@ -46,7 +46,16 @@ pub fn table(header: &[&str]) -> Table {
     t.load_preset(UTF8_FULL_CONDENSED)
         .apply_modifier(comfy_table::modifiers::UTF8_ROUND_CORNERS)
         .set_content_arrangement(ContentArrangement::Dynamic)
-        .set_header(header.iter().map(|h| bold(h)));
+        .set_header(
+            header
+                .iter()
+                .map(|h| comfy_table::Cell::new(h).add_attribute(comfy_table::Attribute::Bold)),
+        );
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout())
+        || std::env::var_os("NO_COLOR").is_some()
+    {
+        t.force_no_tty();
+    }
     t
 }
 

@@ -17,8 +17,10 @@ for pair in "linux-x64:amd64" "linux-arm64:arm64"; do
   install -D -m 0644 "$src/completions/hippo.bash" "$pkg/usr/share/bash-completion/completions/hippo"
   install -D -m 0644 "$src/completions/_hippo" "$pkg/usr/share/zsh/vendor-completions/_hippo"
   install -D -m 0644 "$src/completions/hippo.fish" "$pkg/usr/share/fish/vendor_completions.d/hippo.fish"
-  install -D -m 0644 "$src/man/hippo.1" "$pkg/usr/share/man/man1/hippo.1"
-  gzip -9n "$pkg/usr/share/man/man1/hippo.1"
+  for page in "$src"/man/*.1; do
+    install -D -m 0644 "$page" "$pkg/usr/share/man/man1/$(basename "$page")"
+    gzip -9n "$pkg/usr/share/man/man1/$(basename "$page")"
+  done
   install -D -m 0644 "$src/README.md" "$pkg/usr/share/doc/hippo/README.md"
   install -D -m 0644 "$src/LICENSE" "$pkg/usr/share/doc/hippo/copyright"
   size="$(du -sk "$pkg/usr" | cut -f1)"
