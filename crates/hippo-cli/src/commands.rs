@@ -24,6 +24,16 @@ pub fn spinner(msg: &str) -> ProgressBar {
     pb
 }
 
+/// A link the terminal can open with a click (OSC 8 where supported; the plain
+/// address is printed either way).
+fn terminal_link(url: &str) -> String {
+    if std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+        format!("\x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\")
+    } else {
+        url.to_string()
+    }
+}
+
 fn can_open_browser() -> bool {
     if std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some() {
         return false;
@@ -45,32 +55,34 @@ pub async fn login(client: &Client, no_browser: bool, json_out: bool) -> anyhow:
         );
     }
     let open = !no_browser && can_open_browser();
+    let show = |title: &str, code: &hippo_core::auth::DeviceCode| -> ProgressBar {
+        let link = code
+            .verification_uri_complete
+            .clone()
+            .unwrap_or_else(|| code.verification_uri.clone());
+        eprintln!("{}", err_bold(title));
+        let opened = open && webbrowser::open(&link).is_ok();
+        if opened {
+            eprintln!("  Your browser is open at the sign-in page. If it is not, open this link:");
+        } else {
+            eprintln!("  Open this link on any device (a phone works too):");
+        }
+        // The whole link, with the code in it, alone on its line so terminals make it clickable.
+        eprintln!();
+        eprintln!("  {}", terminal_link(&link));
+        eprintln!();
+        eprintln!(
+            "  Check that the page shows the code {} and approve.",
+            err_bold(&code.user_code)
+        );
+        eprintln!();
+        spinner("Waiting for you to approve…")
+    };
     let mut wait: Option<ProgressBar> = None;
     let (_, backend) = client
-        .login_device(|code| {
-            let link = code
-                .verification_uri_complete
-                .clone()
-                .unwrap_or_else(|| code.verification_uri.clone());
-            eprintln!("{}", err_bold("Sign in to Hippocampus"));
-            eprintln!("  Open  {}", code.verification_uri);
-            eprintln!("  Code  {}", err_bold(&code.user_code));
-            if open && webbrowser::open(&link).is_ok() {
-                eprintln!(
-                    "{}",
-                    err_dim("  The browser is open; check the code matches and approve.")
-                );
-            } else {
-                eprintln!(
-                    "{}",
-                    err_dim("  Open the address on any device, sign in and enter the code.")
-                );
-            }
-            eprintln!();
-            wait = Some(spinner("Waiting for you to approve…"));
-        })
+        .login_device(|code| wait = Some(show("Sign in to Hippocampus", code)))
         .await?;
-    if let Some(pb) = wait {
+    if let Some(pb) = wait.take() {
         pb.finish_and_clear();
     }
     let plan = client.entitlement().await.ok().map(|v| model::plan(&v));

@@ -19,6 +19,7 @@ clap_mangen = "0.2"
 comfy-table = "7"
 directories = "6"
 indicatif = "0.18"
+libc = "0.2"
 keyring = { version = "3.6", features = ["apple-native"] }
 owo-colors = { version = "4", features = ["supports-colors"] }
 ratatui = "0.30"

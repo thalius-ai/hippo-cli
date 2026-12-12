@@ -68,12 +68,31 @@ impl std::fmt::Display for Backend {
 #[derive(Debug, Clone)]
 pub struct TokenStore {
     account: String,
+    prefix: &'static str,
 }
 
 impl TokenStore {
     pub fn new(account: impl Into<String>) -> Self {
         Self {
             account: account.into(),
+            prefix: "tokens",
+        }
+    }
+
+    /// A store for another kind of secret (for example an AI provider key),
+    /// kept apart from the sign-in: keychain account `<prefix>-<name>`, file `<prefix>-<name>.json`.
+    pub fn secret(prefix: &'static str, name: impl Into<String>) -> Self {
+        Self {
+            account: name.into(),
+            prefix,
+        }
+    }
+
+    fn keychain_account(&self) -> String {
+        if self.prefix == "tokens" {
+            self.account.clone()
+        } else {
+            format!("{}-{}", self.prefix, self.account)
         }
     }
 
@@ -95,38 +114,35 @@ impl TokenStore {
                 }
             })
             .collect();
-        Ok(config_dir()?.join(format!("tokens-{safe}.json")))
+        Ok(config_dir()?.join(format!("{}-{safe}.json", self.prefix)))
     }
 
-    pub async fn load(&self) -> Result<Option<Tokens>> {
+    pub async fn load_raw(&self) -> Result<Option<String>> {
         if !Self::force_file() {
-            let account = self.account.clone();
+            let account = self.keychain_account();
             let found = tokio::task::spawn_blocking(move || keyring_get(&account))
                 .await
                 .map_err(|e| Error::Storage(e.to_string()))?;
             if let Ok(Some(raw)) = found {
-                return Ok(serde_json::from_str(&raw).ok());
+                return Ok(Some(raw));
             }
         }
-        let path = self.file_path()?;
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        match std::fs::read_to_string(self.file_path()?) {
+            Ok(raw) => Ok(Some(raw)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
     }
 
     /// Saves to the keychain when possible; returns where it went.
-    pub async fn save(&self, tokens: &Tokens) -> Result<Backend> {
-        let raw = serde_json::to_string(tokens)?;
+    pub async fn save_raw(&self, raw: &str) -> Result<Backend> {
         if !Self::force_file() {
-            let account = self.account.clone();
-            let value = raw.clone();
+            let account = self.keychain_account();
+            let value = raw.to_string();
             let ok = tokio::task::spawn_blocking(move || keyring_set(&account, &value))
                 .await
                 .map_err(|e| Error::Storage(e.to_string()))?;
             if ok.is_ok() {
-                // A stale file copy would shadow nothing, but remove it to keep one source.
                 let _ = std::fs::remove_file(self.file_path()?);
                 return Ok(Backend::Keychain);
             }
@@ -135,8 +151,19 @@ impl TokenStore {
         Ok(Backend::File)
     }
 
+    pub async fn load(&self) -> Result<Option<Tokens>> {
+        Ok(self
+            .load_raw()
+            .await?
+            .and_then(|raw| serde_json::from_str(&raw).ok()))
+    }
+
+    pub async fn save(&self, tokens: &Tokens) -> Result<Backend> {
+        self.save_raw(&serde_json::to_string(tokens)?).await
+    }
+
     pub async fn delete(&self) -> Result<()> {
-        let account = self.account.clone();
+        let account = self.keychain_account();
         let _ = tokio::task::spawn_blocking(move || keyring_delete(&account)).await;
         match std::fs::remove_file(self.file_path()?) {
             Ok(()) => Ok(()),

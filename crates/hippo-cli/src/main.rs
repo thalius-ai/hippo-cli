@@ -1,3 +1,5 @@
+mod ai_cmd;
+mod chat;
 mod commands;
 mod ingest;
 mod man;
@@ -89,6 +91,30 @@ enum Command {
         #[arg(long, short)]
         long: bool,
     },
+    /// Ask a question; your own AI writes the answer from Hippocampus extracts (one search).
+    Ask {
+        /// The question, in any language.
+        #[arg(required = true, num_args = 1..)]
+        question: Vec<String>,
+        /// Only this folder.
+        #[arg(long, short)]
+        folder: Option<String>,
+    },
+    /// Choose the AI that writes the answers: Anthropic, Gemini, OpenAI or Ollama.
+    Setup {
+        /// anthropic, gemini, openai or ollama.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model name; each provider has a default.
+        #[arg(long)]
+        model: Option<String>,
+        /// Show which AI and model are in use.
+        #[arg(long, conflicts_with_all = ["forget", "provider", "model"])]
+        status: bool,
+        /// Remove the saved keys and choice.
+        #[arg(long, conflicts_with_all = ["provider", "model"])]
+        forget: bool,
+    },
     /// Import files into a folder.
     Ingest {
         /// Files, or folders with --recursive.
@@ -150,6 +176,12 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    // Behave like other command-line tools when output is cut short (`hippo ask … | head`):
+    // stop quietly instead of failing on a closed pipe.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = Cli::parse();
     if cli.no_color {
         owo_colors::set_override(false);
@@ -222,6 +254,23 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 document_ids: (!documents.is_empty()).then_some(documents),
             };
             commands::search(&client, &req, long, json).await
+        }
+        Command::Ask { question, folder } => {
+            ai_cmd::ask(&client, &question.join(" "), folder, json).await
+        }
+        Command::Setup {
+            provider,
+            model,
+            status,
+            forget,
+        } => {
+            if status {
+                ai_cmd::status(json).await
+            } else if forget {
+                ai_cmd::forget(None).await
+            } else {
+                ai_cmd::setup(provider, model).await
+            }
         }
         Command::Ingest {
             paths,

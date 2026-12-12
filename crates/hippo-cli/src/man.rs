@@ -93,6 +93,11 @@ fn extra_sections() -> Roff {
     );
     example(
         &mut r,
+        "Choose the AI for answers once, then ask:",
+        "hippo setup\nhippo ask \"Which contracts renew automatically?\"",
+    );
+    example(
+        &mut r,
         "Search one folder:",
         "hippo search \"notice period\" --folder Contracts",
     );
@@ -159,6 +164,16 @@ fn extra_sections() -> Roff {
         &mut r,
         "HTTPS_PROXY, NO_PROXY",
         "A proxy to reach Hippocampus through.",
+    );
+    item(
+        &mut r,
+        "HIPPO_AI_PROVIDER, HIPPO_AI_MODEL",
+        "The AI that writes answers (anthropic, gemini, openai or ollama) and its model, instead of hippo setup.",
+    );
+    item(
+        &mut r,
+        "ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, OLLAMA_HOST",
+        "The provider's key, or where Ollama runs.",
     );
     item(&mut r, "NO_COLOR", "Turns colours off, as --no-color.");
 

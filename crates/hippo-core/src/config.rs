@@ -90,6 +90,9 @@ pub struct ConfigFile {
     pub clients: BTreeMap<String, String>,
     #[serde(default)]
     pub last_update_check: Option<u64>,
+    /// AI provider and model for chat (no keys here).
+    #[serde(default)]
+    pub ai: Option<crate::ai::AiChoice>,
 }
 
 impl ConfigFile {

@@ -105,27 +105,37 @@ impl Client {
     // ---------- sign-in ----------
 
     /// Device sign-in: `on_code` shows the code and opens the browser; then waits for approval.
+    /// Device sign-in for the public API: `on_code` shows the code and opens the browser;
+    /// then waits for approval.
     pub async fn login_device(
         &self,
         on_code: impl FnOnce(&DeviceCode),
     ) -> Result<(Tokens, Backend)> {
         let d = self.discovery().await?;
-        let mut client_id = auth::client_id(&self.http, &d).await?;
-        let code = match auth::start_device(&self.http, &d, &client_id).await {
+        let tokens = self.device_flow(&d, on_code).await?;
+        let backend = self.store.save(&tokens).await?;
+        self.state.lock().await.tokens = Some(tokens.clone());
+        Ok((tokens, backend))
+    }
+
+    async fn device_flow(
+        &self,
+        d: &Discovery,
+        on_code: impl FnOnce(&DeviceCode),
+    ) -> Result<Tokens> {
+        let mut client_id = auth::client_id(&self.http, d).await?;
+        let code = match auth::start_device(&self.http, d, &client_id).await {
             Ok(c) => c,
             Err(Error::Auth(_)) => {
                 // The server may have dropped an old registration: register again once.
                 auth::forget_client(&d.server.issuer)?;
-                client_id = auth::client_id(&self.http, &d).await?;
-                auth::start_device(&self.http, &d, &client_id).await?
+                client_id = auth::client_id(&self.http, d).await?;
+                auth::start_device(&self.http, d, &client_id).await?
             }
             Err(e) => return Err(e),
         };
         on_code(&code);
-        let tokens = auth::poll_device(&self.http, &d, &client_id, &code).await?;
-        let backend = self.store.save(&tokens).await?;
-        self.state.lock().await.tokens = Some(tokens.clone());
-        Ok((tokens, backend))
+        auth::poll_device(&self.http, d, &client_id, &code).await
     }
 
     /// Revokes the stored sign-in on the server (best effort) and deletes it here.
