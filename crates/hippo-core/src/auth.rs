@@ -105,6 +105,15 @@ pub async fn discover(http: &reqwest::Client, api_url: &Url) -> Result<Discovery
     })
 }
 
+/// The resource name a Hippocampus service announces (RFC 9728), e.g. for `/mcp`.
+pub async fn protected_resource(http: &reqwest::Client, service_url: &Url) -> Result<String> {
+    let path = service_url.path().trim_end_matches('/');
+    let mut prm = service_url.clone();
+    prm.set_path(&format!("/.well-known/oauth-protected-resource{path}"));
+    let rm: ResourceMetadata = get_json(http, prm).await?;
+    Ok(rm.resource)
+}
+
 async fn get_json<T: for<'de> Deserialize<'de>>(http: &reqwest::Client, url: Url) -> Result<T> {
     let res = http.get(url).send().await?;
     if !res.status().is_success() {
@@ -165,6 +174,7 @@ pub async fn start_device(
     http: &reqwest::Client,
     d: &Discovery,
     client_id: &str,
+    extra_resources: &[String],
 ) -> Result<DeviceCode> {
     let endpoint = d
         .server
@@ -173,11 +183,16 @@ pub async fn start_device(
         .ok_or_else(|| Error::Auth("the server does not offer device sign-in".into()))?;
     let res = http
         .post(https_only(endpoint)?)
-        .form(&[
-            ("client_id", client_id),
-            ("scope", SCOPES),
-            ("resource", d.resource.as_str()),
-        ])
+        .form(&{
+            // RFC 8707: one sign-in for the API and the other Hippocampus services named.
+            let mut form = vec![
+                ("client_id", client_id),
+                ("scope", SCOPES),
+                ("resource", d.resource.as_str()),
+            ];
+            form.extend(extra_resources.iter().map(|r| ("resource", r.as_str())));
+            form
+        })
         .send()
         .await?;
     if !res.status().is_success() {
@@ -240,6 +255,17 @@ pub async fn refresh(
     server: &ServerMetadata,
     old: &Tokens,
 ) -> Result<Tokens> {
+    refresh_to(http, server, old, &old.resource.clone()).await
+}
+
+/// Refresh for a given resource (RFC 8707): the same sign-in, a token for another
+/// Hippocampus service such as the MCP server.
+pub async fn refresh_to(
+    http: &reqwest::Client,
+    server: &ServerMetadata,
+    old: &Tokens,
+    resource: &str,
+) -> Result<Tokens> {
     let Some(rt) = old.refresh_token.as_deref() else {
         return Err(Error::SessionExpired);
     };
@@ -249,14 +275,14 @@ pub async fn refresh(
             ("grant_type", "refresh_token"),
             ("refresh_token", rt),
             ("client_id", old.client_id.as_str()),
-            ("resource", old.resource.as_str()),
+            ("resource", resource),
         ])
         .send()
         .await?;
     if res.status().is_success() {
         let t: TokenResponse = res.json().await?;
         let d = Discovery {
-            resource: old.resource.clone(),
+            resource: resource.to_string(),
             server: server.clone(),
         };
         // Refresh tokens rotate; keep the old one only if the server sent none.
@@ -266,6 +292,10 @@ pub async fn refresh(
             &d,
             old.refresh_token.clone(),
         ));
+    }
+    if resource != old.resource {
+        // Another resource refused: say why, and leave the stored sign-in alone.
+        return Err(oauth_error(res).await);
     }
     if res.status().as_u16() == 400 || res.status().as_u16() == 401 {
         return Err(Error::SessionExpired);

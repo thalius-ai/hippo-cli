@@ -4,8 +4,11 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
-use super::{App, Tab};
+use super::files::home_short;
+use super::{App, ChatState, Tab};
+use crate::commands::wrap;
 use crate::ingest::Stage;
+use crate::listing::Kind;
 
 const ACCENT: Color = Color::Magenta;
 const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -18,6 +21,9 @@ fn accent() -> Style {
 }
 fn bold() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
+}
+fn spin(app: &App) -> String {
+    SPIN[app.tick % 10].to_string()
 }
 
 fn panel(title: &str, focused: bool) -> Block<'static> {
@@ -44,6 +50,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     .areas(f.area());
     header(f, head, app);
     match app.tab {
+        Tab::Chat => chat(f, body, app),
         Tab::Search => search(f, body, app),
         Tab::Browse => browse(f, body, app),
         Tab::Import => import(f, body, app),
@@ -58,6 +65,7 @@ fn header(f: &mut Frame, area: Rect, app: &App) {
         Span::styled(" ", bar),
     ];
     for (i, (tab, name)) in [
+        (Tab::Chat, "Chat"),
         (Tab::Search, "Search"),
         (Tab::Browse, "Browse"),
         (Tab::Import, "Import"),
@@ -110,39 +118,74 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
         return;
     }
     let keys: &[(&str, &str)] = match (app.tab, app.editing) {
+        (Tab::Chat, true) => &[
+            ("Enter", "ask"),
+            ("Esc", "stop typing"),
+            ("Ctrl+N", "new chat"),
+            ("F1-F4", "views"),
+            ("Ctrl+C", "quit"),
+        ],
+        (Tab::Chat, false) => &[
+            ("1-4", "views"),
+            ("↑↓", "scroll"),
+            ("Enter", "type"),
+            ("x", "all folders"),
+            ("Ctrl+N", "new chat"),
+            ("q", "quit"),
+        ],
         (Tab::Search, true) => &[
             ("Enter", "search"),
             ("Esc", "stop typing"),
             ("Ctrl+U", "clear"),
-            ("F1-F3", "views"),
+            ("F1-F4", "views"),
             ("Ctrl+C", "quit"),
         ],
         (Tab::Search, false) => &[
-            ("1-3", "views"),
+            ("1-4", "views"),
             ("↑↓", "results"),
             ("/", "new search"),
             ("Esc", "all folders"),
             ("q", "quit"),
         ],
+        (Tab::Browse, _) if app.reading.is_some() => &[
+            ("↑↓ PgUp PgDn", "scroll"),
+            ("m", "more"),
+            ("←", "back"),
+            ("1-4", "views"),
+            ("q", "quit"),
+        ],
         (Tab::Browse, _) => &[
-            ("1-3", "views"),
-            ("↑↓", "folders"),
-            ("Enter", "search here"),
+            ("↑↓", "move"),
+            ("→", "open"),
+            ("←", "back"),
+            ("r", "read"),
+            ("c", "chat here"),
+            ("s", "search here"),
             ("i", "import here"),
-            ("r", "reload"),
             ("q", "quit"),
         ],
         (Tab::Import, true) => &[
-            ("Tab", "next field"),
-            ("Enter", "next / start"),
+            ("Enter", "done"),
             ("Esc", "stop typing"),
-            ("F1-F3", "views"),
+            ("F1-F4", "views"),
             ("Ctrl+C", "quit"),
         ],
+        (Tab::Import, false) if !app.picking && app.import_done() => &[
+            ("n", "import more"),
+            ("c", "chat about them"),
+            ("s", "search them"),
+            ("1-4", "views"),
+            ("q", "quit"),
+        ],
+        (Tab::Import, false) if !app.picking => &[("1-4", "views"), ("q", "quit")],
         (Tab::Import, false) => &[
-            ("1-3", "views"),
-            ("e", "edit"),
-            ("a", "search them"),
+            ("↑↓", "move"),
+            ("→ ←", "in / out"),
+            ("Space", "mark"),
+            ("a", "mark all"),
+            ("Enter", "import"),
+            ("f", "folder"),
+            ("~", "home"),
             ("q", "quit"),
         ],
     };
@@ -170,27 +213,210 @@ fn input_line(value: &str, active: bool, placeholder: &str) -> Line<'static> {
     Line::from(spans)
 }
 
+/// Colours [S1]-style citations in a line of answer text.
+fn cited(line: &str) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find("[S") {
+        let end = rest[start..].find(']').map(|e| start + e + 1);
+        match end {
+            Some(end)
+                if rest[start + 2..end - 1]
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == ',' || c == ' ' || c == 'S') =>
+            {
+                spans.push(Span::raw(rest[..start].to_string()));
+                spans.push(Span::styled(rest[start..end].to_string(), accent()));
+                rest = &rest[end..];
+            }
+            _ => {
+                spans.push(Span::raw(rest[..start + 2].to_string()));
+                rest = &rest[start + 2..];
+            }
+        }
+    }
+    spans.push(Span::raw(rest.to_string()));
+    Line::from(spans)
+}
+
+fn chat(f: &mut Frame, area: Rect, app: &App) {
+    let [top, input] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
+    let width = top.width.saturating_sub(4).max(20) as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    let who = match &app.ai {
+        Ok(c) => {
+            if c.model.is_empty() {
+                c.provider.label().to_string()
+            } else {
+                c.model.clone()
+            }
+        }
+        Err(_) => "AI".into(),
+    };
+    if app.chat.is_empty() {
+        match &app.ai {
+            Ok(c) => {
+                for l in wrap(
+                    &format!(
+                        "Ask about your documents. Hippocampus finds the extracts (one search per question); {} writes the answer with sources.",
+                        if c.model.is_empty() {
+                            c.provider.label().to_string()
+                        } else {
+                            format!("{} ({})", c.model, c.provider.label())
+                        }
+                    ),
+                    width,
+                ) {
+                    lines.push(Line::from(Span::styled(l, dim())));
+                }
+            }
+            Err(e) => {
+                lines.push(Line::from(Span::styled(
+                    "Chat needs an AI to write the answers.",
+                    bold(),
+                )));
+                for l in wrap(e, width) {
+                    lines.push(Line::from(Span::styled(l, dim())));
+                }
+                lines.push(Line::raw(""));
+                lines.push(Line::from(Span::styled(
+                    "Quit (q), run `hippo ai setup` and choose Anthropic, Gemini, OpenAI or Ollama.",
+                    dim(),
+                )));
+            }
+        }
+    }
+    for item in &app.chat {
+        if !lines.is_empty() {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::from(Span::styled(
+            "You",
+            accent().add_modifier(Modifier::BOLD),
+        )));
+        for l in wrap(&item.question, width) {
+            lines.push(Line::raw(l));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::styled(
+                "Hippocampus",
+                Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" · {who}"), dim()),
+        ]));
+        match &item.state {
+            ChatState::Searching => lines.push(Line::from(Span::styled(
+                format!("{} Searching…", spin(app)),
+                dim(),
+            ))),
+            ChatState::Writing if item.answer.is_empty() => lines.push(Line::from(Span::styled(
+                format!("{} Writing from {} extracts…", spin(app), item.hits.len()),
+                dim(),
+            ))),
+            _ => {}
+        }
+        for para in item.answer.split('\n') {
+            if para.trim().is_empty() {
+                lines.push(Line::raw(""));
+                continue;
+            }
+            let indent = para.len() - para.trim_start().len();
+            for (j, l) in wrap(para.trim_start(), width.saturating_sub(indent))
+                .into_iter()
+                .enumerate()
+            {
+                let body = para.trim_start();
+                let hang =
+                    if body.starts_with("- ") || body.starts_with("* ") || body.starts_with("• ")
+                    {
+                        2
+                    } else {
+                        0
+                    };
+                let _ = body;
+                let pad = if j == 0 {
+                    " ".repeat(indent)
+                } else {
+                    " ".repeat(indent + hang)
+                };
+                lines.push(cited(&format!("{pad}{l}")));
+            }
+        }
+        if let ChatState::Failed(e) = &item.state {
+            for l in wrap(e, width) {
+                lines.push(Line::from(Span::styled(l, Style::new().fg(Color::Red))));
+            }
+        }
+        if matches!(item.state, ChatState::Done | ChatState::Writing)
+            && !item.hits.is_empty()
+            && !item.answer.is_empty()
+        {
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled("Sources", dim())));
+            for (i, h) in item.hits.iter().enumerate() {
+                let text = format!("{}  {}", h.title, h.place());
+                for (j, l) in wrap(&text, width.saturating_sub(6)).into_iter().enumerate() {
+                    if j == 0 {
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("[S{}] ", i + 1), accent()),
+                            Span::raw(l),
+                        ]));
+                    } else {
+                        lines.push(Line::from(Span::styled(format!("     {l}"), dim())));
+                    }
+                }
+            }
+        }
+    }
+    let height = top.height.saturating_sub(2) as usize;
+    let bottom = lines.len().saturating_sub(height);
+    let offset = bottom.saturating_sub(app.chat_scroll as usize);
+    let title = match &app.chat_scope {
+        Some(f) => format!("Chat · in {f}"),
+        None => "Chat · all folders".into(),
+    };
+    f.render_widget(
+        Paragraph::new(lines)
+            .scroll((offset as u16, 0))
+            .block(panel(&title, !app.editing)),
+        top,
+    );
+    f.render_widget(
+        Paragraph::new(input_line(
+            &app.chat_input,
+            app.editing,
+            "Ask a question, in any language",
+        ))
+        .block(panel("Ask", app.editing)),
+        input,
+    );
+}
+
 fn search(f: &mut Frame, area: Rect, app: &App) {
     let [top, rest] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
     let title = match &app.filter {
         Some(fo) => format!("Search in {fo}"),
         None => "Search all folders".to_string(),
     };
-    let input = Paragraph::new(input_line(
-        &app.query,
-        app.editing,
-        "Type what you are looking for, in any language",
-    ))
-    .block(panel(&title, app.editing));
-    f.render_widget(input, top);
-
+    f.render_widget(
+        Paragraph::new(input_line(
+            &app.query,
+            app.editing,
+            "Type what you are looking for, in any language",
+        ))
+        .block(panel(&title, app.editing)),
+        top,
+    );
     if app.searching {
-        let p = Paragraph::new(Line::from(vec![
-            Span::styled(SPIN[app.tick % 10].to_string(), accent()),
-            Span::raw(" Searching…"),
-        ]))
-        .block(panel("Results", false));
-        f.render_widget(p, rest);
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(spin(app), accent()),
+                Span::raw(" Searching…"),
+            ]))
+            .block(panel("Results", false)),
+            rest,
+        );
         return;
     }
     if app.hits.is_empty() {
@@ -233,7 +459,6 @@ fn search(f: &mut Frame, area: Rect, app: &App) {
         )
         .highlight_symbol("▌");
     f.render_stateful_widget(list, left, &mut state);
-
     if let Some(h) = app.hits.get(app.hit_sel) {
         let mut lines = vec![
             Line::from(Span::styled(h.title.clone(), bold())),
@@ -260,107 +485,311 @@ fn search(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn browse(f: &mut Frame, area: Rect, app: &App) {
+    let [crumb, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
+    let address = app
+        .level()
+        .map(|l| l.address.clone())
+        .unwrap_or_else(|| "/".into());
+    let mut crumbs = vec![Span::styled(" ", dim())];
+    for (i, part) in std::iter::once("Top")
+        .chain(address.split('/').filter(|p| !p.is_empty()))
+        .enumerate()
+    {
+        if i > 0 {
+            crumbs.push(Span::styled(" › ", dim()));
+        }
+        crumbs.push(Span::styled(
+            part.to_string(),
+            if i == 0 { dim() } else { bold() },
+        ));
+    }
+    f.render_widget(Line::from(crumbs), crumb);
+
     let [left, right] =
-        Layout::horizontal([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(area);
-    match &app.folders {
+        Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).areas(rest);
+    let Some(level) = app.level() else { return };
+    let focused = app.reading.is_none();
+    match &level.listing {
         None => f.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled(SPIN[app.tick % 10].to_string(), accent()),
-                Span::raw(" Loading folders…"),
+                Span::styled(spin(app), accent()),
+                Span::raw(" Opening…"),
             ]))
-            .block(panel("Folders", true)),
+            .block(panel("Contents", focused)),
             left,
         ),
         Some(Err(e)) => f.render_widget(
             Paragraph::new(e.clone())
+                .style(Style::new().fg(Color::Red))
                 .wrap(Wrap { trim: true })
-                .block(panel("Folders", true)),
-            left,
-        ),
-        Some(Ok(list)) if list.is_empty() => f.render_widget(
-            Paragraph::new("No folders yet. Press 3 to import files.")
-                .block(panel("Folders", true)),
+                .block(panel("Contents", focused)),
             left,
         ),
         Some(Ok(list)) => {
-            let width = left.width.saturating_sub(4) as usize;
-            let items: Vec<ListItem> = list
+            let w = left.width.saturating_sub(6) as usize;
+            let mut items: Vec<ListItem> = list
+                .entries
                 .iter()
-                .map(|fo| {
-                    let count = fo.documents.clone().unwrap_or_default();
-                    let name_w = width.saturating_sub(count.chars().count() + 1);
-                    let name: String = fo.name.chars().take(name_w).collect();
+                .map(|e| {
+                    let (icon, style) = match e.kind {
+                        Kind::Folder => ("▸ ", accent()),
+                        Kind::Document => ("  ", Style::new()),
+                        Kind::Section => ("§ ", dim()),
+                    };
+                    let pages = e
+                        .pages
+                        .as_deref()
+                        .map(|p| format!(" p. {p}"))
+                        .unwrap_or_default();
+                    let room = w.saturating_sub(pages.chars().count() + 2);
+                    let mut name: String = e.title.chars().take(room).collect();
+                    if e.title.chars().count() > room {
+                        name.pop();
+                        name.push('…');
+                    }
                     let pad = " "
-                        .repeat(width.saturating_sub(name.chars().count() + count.chars().count()));
+                        .repeat(w.saturating_sub(name.chars().count() + pages.chars().count() + 2));
                     ListItem::new(Line::from(vec![
-                        Span::raw(name),
+                        Span::styled(icon, style),
+                        Span::styled(
+                            name,
+                            if e.kind == Kind::Folder {
+                                bold()
+                            } else {
+                                Style::new()
+                            },
+                        ),
                         Span::raw(pad),
-                        Span::styled(count, dim()),
+                        Span::styled(pages, dim()),
                     ]))
                 })
                 .collect();
-            let mut state = ListState::default().with_selected(Some(app.folder_sel));
-            let w = List::new(items)
-                .block(panel(&format!("Folders ({})", list.len()), true))
-                .highlight_style(Style::new().fg(ACCENT).add_modifier(Modifier::BOLD))
-                .highlight_symbol("› ");
-            f.render_stateful_widget(w, left, &mut state);
+            if list.more_cursor.is_some() {
+                items.push(ListItem::new(Span::styled(
+                    if level.loading_more {
+                        format!("{} loading more…", spin(app))
+                    } else {
+                        "  ↓ more".into()
+                    },
+                    dim(),
+                )));
+            }
+            if items.is_empty() {
+                items.push(ListItem::new(Span::styled("  (empty)", dim())));
+            }
+            let title = if list.title.is_empty() {
+                "Contents".to_string()
+            } else {
+                list.title.clone()
+            };
+            let title = if list.is_document {
+                format!("{title} · outline")
+            } else {
+                title
+            };
+            let mut state = ListState::default().with_selected(Some(level.sel));
+            f.render_stateful_widget(
+                List::new(items)
+                    .block(panel(&title, focused))
+                    .highlight_style(
+                        Style::new()
+                            .bg(Color::Indexed(236))
+                            .add_modifier(Modifier::BOLD),
+                    )
+                    .highlight_symbol("▌"),
+                left,
+                &mut state,
+            );
         }
     }
-    let Some(folder) = app.selected_folder() else {
-        f.render_widget(panel("Summary", false), right);
+
+    if let Some(rd) = &app.reading {
+        let body: Vec<Line> = match &rd.text {
+            None => vec![Line::from(vec![
+                Span::styled(spin(app), accent()),
+                Span::raw(" Reading…"),
+            ])],
+            Some(Err(e)) => vec![Line::from(Span::styled(
+                e.clone(),
+                Style::new().fg(Color::Red),
+            ))],
+            Some(Ok(t)) => {
+                let mut v: Vec<Line> = t
+                    .lines()
+                    .map(|l| {
+                        if l.starts_with("[page") {
+                            Line::from(Span::styled(l.to_string(), dim()))
+                        } else if l.starts_with('#') {
+                            Line::from(Span::styled(
+                                l.trim_start_matches('#').trim().to_string(),
+                                bold(),
+                            ))
+                        } else {
+                            Line::raw(l.to_string())
+                        }
+                    })
+                    .collect();
+                if rd.cursor.is_some() {
+                    v.push(Line::raw(""));
+                    v.push(Line::from(Span::styled(
+                        "More text follows: press m",
+                        dim(),
+                    )));
+                }
+                v
+            }
+        };
+        f.render_widget(
+            Paragraph::new(body)
+                .wrap(Wrap { trim: false })
+                .scroll((rd.scroll, 0))
+                .block(panel(&rd.title, true)),
+            right,
+        );
         return;
-    };
-    let body: Vec<Line> = match app.summaries.get(&folder.name) {
-        Some(Ok(s)) if s.is_empty() => vec![Line::from(vec![
-            Span::styled(SPIN[app.tick % 10].to_string(), accent()),
-            Span::raw(" Reading the summary…"),
-        ])],
-        Some(Ok(s)) => s.lines().map(|l| Line::raw(l.to_string())).collect(),
-        Some(Err(e)) => vec![Line::from(Span::styled(
-            e.clone(),
-            Style::new().fg(Color::Red),
-        ))],
-        None => vec![],
-    };
+    }
+
+    let mut lines: Vec<Line> = Vec::new();
+    if let Some(Ok(list)) = &level.listing {
+        if list.is_document && !list.about.is_empty() {
+            for l in list.about.lines() {
+                lines.push(Line::raw(l.to_string()));
+            }
+            lines.push(Line::raw(""));
+        }
+        match app.selected_entry() {
+            Some(e) => {
+                lines.push(Line::from(Span::styled(e.title.clone(), bold())));
+                if let Some(p) = &e.pages {
+                    lines.push(Line::from(Span::styled(format!("Pages {p}"), dim())));
+                }
+                for l in e.detail.lines() {
+                    let style = if l.starts_with("Changed:") {
+                        dim()
+                    } else {
+                        Style::new()
+                    };
+                    lines.push(Line::from(Span::styled(l.to_string(), style)));
+                }
+                lines.push(Line::raw(""));
+                let hint = match e.kind {
+                    Kind::Folder => {
+                        "→ open this folder · c chat about it · s search it · i import into it"
+                    }
+                    Kind::Document => {
+                        "→ outline · r read the whole document · c chat about this folder"
+                    }
+                    Kind::Section => "→ read this section",
+                };
+                lines.push(Line::from(Span::styled(hint, dim())));
+            }
+            None if !list.is_document => {
+                for l in list.about.lines() {
+                    lines.push(Line::raw(l.to_string()));
+                }
+            }
+            None => {}
+        }
+        if let Some(link) = &list.link {
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
+                link.clone(),
+                dim().add_modifier(Modifier::UNDERLINED),
+            )));
+        }
+    }
     f.render_widget(
-        Paragraph::new(body)
+        Paragraph::new(lines)
             .wrap(Wrap { trim: false })
-            .block(panel(&folder.name, false)),
+            .block(panel("About", false)),
         right,
     );
 }
 
 fn import(f: &mut Frame, area: Rect, app: &App) {
-    let [form, progress] =
-        Layout::vertical([Constraint::Length(6), Constraint::Min(3)]).areas(area);
-    let editing_path = app.editing && app.field == 0;
-    let editing_folder = app.editing && app.field == 1;
-    let lines = vec![
-        Line::from(vec![Span::styled("Files   ", dim())]).patch_style(Style::default()),
-        input_line(
-            &app.path,
-            editing_path,
-            "a file or a folder, e.g. ~/Downloads/contracts",
-        ),
-        Line::from(vec![Span::styled("Folder  ", dim())]),
-        input_line(
-            &app.target,
-            editing_folder,
-            "folder in Hippocampus, e.g. Contracts (new names are created)",
-        ),
-    ];
+    let [form, main] = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(area);
     f.render_widget(
-        Paragraph::new(lines).block(panel("Import", app.editing)),
+        Paragraph::new(input_line(
+            &app.target,
+            app.editing,
+            "Hippocampus folder, e.g. Contracts (press f to type; new names are created)",
+        ))
+        .block(panel("Import into", app.editing)),
         form,
     );
-
-    if app.imports.is_empty() {
-        f.render_widget(
-            Paragraph::new(Span::styled("Type a path and a folder, then press Enter. Folders are imported with everything inside.", dim()))
-                .wrap(Wrap { trim: true })
-                .block(panel("Progress", false)),
-            progress,
+    if app.picking {
+        let p = &app.picker;
+        let w = main.width.saturating_sub(10) as usize;
+        let mut items: Vec<ListItem> = p
+            .entries
+            .iter()
+            .map(|e| {
+                let marked = p.marked.contains(&e.path);
+                let mark = if !e.accepted {
+                    "   "
+                } else if marked {
+                    "[x]"
+                } else {
+                    "[ ]"
+                };
+                let name: String = format!("{}{}", e.name, if e.is_dir { "/" } else { "" })
+                    .chars()
+                    .take(w)
+                    .collect();
+                let style = if !e.accepted {
+                    dim()
+                } else if e.is_dir {
+                    accent().add_modifier(Modifier::BOLD)
+                } else if marked {
+                    Style::new().fg(Color::Green)
+                } else {
+                    Style::new()
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        format!("{mark} "),
+                        if marked {
+                            Style::new().fg(Color::Green)
+                        } else {
+                            dim()
+                        },
+                    ),
+                    Span::styled(name, style),
+                ]))
+            })
+            .collect();
+        if let Some(e) = &p.error {
+            items = vec![ListItem::new(Span::styled(
+                e.clone(),
+                Style::new().fg(Color::Red),
+            ))];
+        } else if items.is_empty() {
+            items.push(ListItem::new(Span::styled("    (empty folder)", dim())));
+        }
+        let title = if p.marked.is_empty() {
+            format!(
+                "{} · Space marks files or folders, Enter imports",
+                home_short(&p.dir)
+            )
+        } else {
+            format!(
+                "{} · {} marked · Enter imports",
+                home_short(&p.dir),
+                p.marked.len()
+            )
+        };
+        let mut state = ListState::default().with_selected(Some(p.sel));
+        f.render_stateful_widget(
+            List::new(items)
+                .block(panel(&title, !app.editing))
+                .highlight_style(
+                    Style::new()
+                        .bg(Color::Indexed(236))
+                        .add_modifier(Modifier::BOLD),
+                )
+                .highlight_symbol("▌"),
+            main,
+            &mut state,
         );
         return;
     }
@@ -370,7 +799,7 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
         .map(|i| i.name.chars().count())
         .max()
         .unwrap_or(10)
-        .min(40);
+        .min(48);
     let items: Vec<ListItem> = app
         .imports
         .iter()
@@ -379,7 +808,7 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
                 Stage::Done => ("✔".to_string(), Style::new().fg(Color::Green)),
                 Stage::Failed(_) => ("✖".to_string(), Style::new().fg(Color::Red)),
                 Stage::Queued => ("·".to_string(), dim()),
-                _ => (SPIN[app.tick % 10].to_string(), accent()),
+                _ => (spin(app), accent()),
             };
             let name: String = i.name.chars().take(width).collect();
             let pad = " ".repeat(width - name.chars().count() + 2);
@@ -405,6 +834,20 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
             ),
             false,
         )),
-        progress,
+        main,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn citations_are_split_out() {
+        let l = cited("Ninety days [S1], or three months [S2].");
+        let texts: Vec<String> = l.spans.iter().map(|s| s.content.to_string()).collect();
+        assert!(texts.contains(&"[S1]".to_string()));
+        assert!(texts.contains(&"[S2]".to_string()));
+        assert_eq!(cited("a [Sx b").spans.len(), 2);
+    }
 }

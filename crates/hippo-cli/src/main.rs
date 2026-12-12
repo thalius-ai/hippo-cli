@@ -1,5 +1,8 @@
+mod ai_cmd;
+mod chat;
 mod commands;
 mod ingest;
+mod listing;
 mod man;
 mod model;
 mod output;
@@ -49,6 +52,26 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum AiAction {
+    /// Pick the provider, give its key (kept in the Keychain or a private file) and the model.
+    Setup {
+        /// anthropic, gemini, openai or ollama.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model name; each provider has a default.
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Which AI writes the answers.
+    Status,
+    /// Remove saved AI keys and the choice.
+    Forget {
+        /// Only this provider's key.
+        provider: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Sign in with a code you confirm in the browser.
     Login {
@@ -88,6 +111,20 @@ enum Command {
         /// Show whole extracts instead of the first lines.
         #[arg(long, short)]
         long: bool,
+    },
+    /// Ask a question; your own AI writes the answer from Hippocampus extracts (one search).
+    Ask {
+        /// The question, in any language.
+        #[arg(required = true, num_args = 1..)]
+        question: Vec<String>,
+        /// Only this folder.
+        #[arg(long, short)]
+        folder: Option<String>,
+    },
+    /// Choose the AI that writes chat answers: Anthropic, Gemini, OpenAI or Ollama.
+    Ai {
+        #[command(subcommand)]
+        action: AiAction,
     },
     /// Import files into a folder.
     Ingest {
@@ -137,6 +174,15 @@ enum Command {
         /// JSON body for POST.
         #[arg(long, short)]
         data: Option<String>,
+    },
+    /// Call a reading tool of the Hippocampus MCP server and print its text.
+    #[command(hide = true)]
+    Mcp {
+        /// open, read or find.
+        tool: String,
+        /// Arguments as JSON, e.g. '{"address": "/"}'.
+        #[arg(default_value = "{}")]
+        args: String,
     },
     /// Print shell completions (bash, zsh, fish, elvish, powershell).
     Completions { shell: Shell },
@@ -223,6 +269,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             };
             commands::search(&client, &req, long, json).await
         }
+        Command::Ask { question, folder } => {
+            ai_cmd::ask(&client, &question.join(" "), folder, json).await
+        }
+        Command::Ai { action } => match action {
+            AiAction::Setup { provider, model } => ai_cmd::setup(provider, model).await,
+            AiAction::Status => ai_cmd::status(json).await,
+            AiAction::Forget { provider } => ai_cmd::forget(provider).await,
+        },
         Command::Ingest {
             paths,
             folder,
@@ -237,6 +291,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Cli => tui::run(client).await,
         Command::Api { method, path, data } => {
             commands::api(&client, &method, &path, data.as_deref()).await
+        }
+        Command::Mcp { tool, args } => {
+            let args: serde_json::Value = serde_json::from_str(&args).map_err(|e| {
+                hippo_core::Error::InvalidInput(format!("arguments are not JSON: {e}"))
+            })?;
+            println!("{}", client.mcp_call(&tool, args).await?);
+            Ok(())
         }
         Command::Completions { .. } | Command::Man { .. } => Ok(()),
     }
