@@ -31,21 +31,4 @@ Branch from `main` and open a PR. CI runs format, lint, tests and the dependency
 
 ## Releasing
 
-Releases are cut by the maintainers. Bump `version` in the root `Cargo.toml`, merge to `main`, then push a tag `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) then:
-
-1. checks (format, lint, tests, `cargo deny`);
-2. builds macOS arm64 + x64 (joined into one universal binary) and static Linux x64 + arm64;
-3. signs and notarizes the macOS binary;
-4. publishes the GitHub release with archives, `.deb` files, `install.sh`, `SHA256SUMS` and build attestations;
-5. updates the Homebrew tap, the npm packages and the apt repository.
-
-Run it from the Actions tab (`workflow_dispatch`) to build everything without publishing.
-
-| Secret or variable | Used for |
-| --- | --- |
-| `APPLE_CERT_P12`, `APPLE_CERT_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_APP_PASSWORD` | Developer ID signing and notarization |
-| `HOMEBREW_TAP_TOKEN` | Pushing the formula to `thalius-ai/homebrew-tap` |
-| npm trusted publisher for this repository and `release.yml` (no token) | `@thalius/hippo` and its four platform packages |
-| `APT_GPG_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, variable `APT_R2_BUCKET` | The signed apt repository at `apt.thalius.ai` |
-
-A publishing step whose secrets are missing skips and says so.
+Releases are cut by the repository owner; see [RELEASING.md](RELEASING.md).
