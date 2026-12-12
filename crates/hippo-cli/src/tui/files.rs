@@ -1,8 +1,12 @@
-//! The local file picker of the Import view: move with the arrows, → into a folder,
-//! ← back up, Space to mark, Enter to import what is marked.
+//! The local file picker of the Import view. It opens on the places to import from:
+//! this folder, the home folder and the cloud drives that sync to this computer.
+//! Move with the arrows, → into a folder, ← back up, Space to mark, Enter to import
+//! what is marked.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+use hippo_core::clouds::{self, CloudFolder};
 
 use crate::ingest;
 
@@ -12,6 +16,64 @@ pub struct FsEntry {
     pub path: PathBuf,
     pub is_dir: bool,
     pub accepted: bool,
+    /// A cloud file whose content is not on this computer yet.
+    pub online_only: bool,
+    /// A Google Docs link file: it holds an address, not the document.
+    pub link_only: bool,
+}
+
+/// What is known about the marked files before an import starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Download {
+    pub total: usize,
+    /// The files that are online only: importing them downloads them first.
+    pub online: Vec<PathBuf>,
+    pub bytes: u64,
+}
+
+impl Download {
+    pub fn question(&self) -> String {
+        format!(
+            "{} of {} files are online only ({}). Enter downloads and imports them · x imports only the {} on this computer · Esc cancels",
+            self.online.len(),
+            self.total,
+            size(self.bytes),
+            self.total - self.online.len()
+        )
+    }
+}
+
+/// Finds the online-only files among `files`, using `online_bytes` to tell them
+/// (it returns the file's size when its content is not on this computer).
+pub fn download_of(files: &[PathBuf], online_bytes: impl Fn(&Path) -> Option<u64>) -> Download {
+    let mut d = Download {
+        total: files.len(),
+        ..Default::default()
+    };
+    for f in files {
+        if let Some(bytes) = online_bytes(f) {
+            d.online.push(f.clone());
+            d.bytes += bytes;
+        }
+    }
+    d
+}
+
+/// The size of a file when it is online only, else None.
+pub fn online_bytes(path: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok()?;
+    clouds::online_only(&meta).then_some(meta.len())
+}
+
+pub fn size(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    if bytes >= 1024 * MB {
+        format!("{:.1} GB", bytes as f64 / (1024 * MB) as f64)
+    } else if bytes >= MB {
+        format!("{} MB", bytes.div_ceil(MB))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024).max(1))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -21,21 +83,92 @@ pub struct Picker {
     pub sel: usize,
     pub marked: BTreeSet<PathBuf>,
     pub error: Option<String>,
+    /// True while the list shows the places to import from, not a folder.
+    pub at_sources: bool,
+    /// The cloud drives found on this computer.
+    pub clouds: Vec<CloudFolder>,
+    /// Where `hippo cli` was started.
+    pub start: PathBuf,
+    /// Set while the import waits for the answer about online-only files.
+    pub confirm: Option<Download>,
 }
 
 impl Picker {
     pub fn new(start: PathBuf, accepted: &[String]) -> Self {
+        Self::with_clouds(start, clouds::discover(), accepted)
+    }
+
+    pub fn with_clouds(start: PathBuf, clouds: Vec<CloudFolder>, accepted: &[String]) -> Self {
         let mut p = Picker {
-            dir: start,
+            dir: start.clone(),
+            start,
+            clouds,
+            at_sources: true,
             ..Default::default()
         };
         p.load(accepted);
         p
     }
 
+    /// Back to the list of places to import from.
+    pub fn show_sources(&mut self, accepted: &[String]) {
+        self.at_sources = true;
+        self.sel = 0;
+        self.load(accepted);
+    }
+
+    fn load_sources(&mut self) {
+        let place = |name: String, path: PathBuf| FsEntry {
+            name,
+            path,
+            is_dir: true,
+            accepted: true,
+            online_only: false,
+            link_only: false,
+        };
+        self.entries.push(place(
+            format!("This folder ({})", home_short(&self.start)),
+            self.start.clone(),
+        ));
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            if home != self.start {
+                self.entries.push(place("Home folder (~)".into(), home));
+            }
+        }
+        for c in &self.clouds {
+            self.entries.push(place(c.label(), c.path.clone()));
+        }
+        self.sel = self.sel.min(self.entries.len().saturating_sub(1));
+    }
+
+    pub fn title(&self) -> String {
+        if self.at_sources {
+            return if self.clouds.is_empty() {
+                "Import from · Enter opens · no Google Drive, OneDrive or Dropbox folder found on this computer".into()
+            } else {
+                "Import from · Enter opens".into()
+            };
+        }
+        if self.marked.is_empty() {
+            format!(
+                "{} · Space marks files or folders, Enter imports",
+                home_short(&self.dir)
+            )
+        } else {
+            format!(
+                "{} · {} marked · Enter imports",
+                home_short(&self.dir),
+                self.marked.len()
+            )
+        }
+    }
+
     pub fn load(&mut self, accepted: &[String]) {
         self.error = None;
         self.entries.clear();
+        if self.at_sources {
+            return self.load_sources();
+        }
         match std::fs::read_dir(&self.dir) {
             Ok(rd) => {
                 for e in rd.flatten() {
@@ -46,11 +179,15 @@ impl Picker {
                     let path = e.path();
                     let is_dir = path.is_dir();
                     let accepted = is_dir || ingest::refuse_type(&path, accepted).is_none();
+                    let online_only = !is_dir && online_bytes(&path).is_some();
+                    let link_only = !is_dir && clouds::link_file(&path);
                     self.entries.push(FsEntry {
                         name,
                         path,
                         is_dir,
                         accepted,
+                        online_only,
+                        link_only,
                     });
                 }
             }
@@ -81,6 +218,7 @@ impl Picker {
         match self.selected() {
             Some(e) if e.is_dir => {
                 self.dir = e.path.clone();
+                self.at_sources = false;
                 self.sel = 0;
                 self.load(accepted);
                 true
@@ -91,6 +229,18 @@ impl Picker {
 
     /// Up to the parent folder, keeping the folder we came from highlighted.
     pub fn back(&mut self, accepted: &[String]) {
+        if self.at_sources {
+            return;
+        }
+        // Leaving a cloud drive (or the top of the disk) returns to the places.
+        if self.clouds.iter().any(|c| c.path == self.dir) || self.dir.parent().is_none() {
+            let came_from = self.dir.clone();
+            self.show_sources(accepted);
+            if let Some(i) = self.entries.iter().position(|e| e.path == came_from) {
+                self.sel = i;
+            }
+            return;
+        }
         let Some(parent) = self.dir.parent().map(Path::to_path_buf) else {
             return;
         };
@@ -103,6 +253,7 @@ impl Picker {
     }
 
     pub fn go(&mut self, dir: PathBuf, accepted: &[String]) {
+        self.at_sources = false;
         self.dir = dir;
         self.sel = 0;
         self.load(accepted);
@@ -113,7 +264,7 @@ impl Picker {
         let Some(e) = self.selected().cloned() else {
             return;
         };
-        if !e.accepted {
+        if !e.accepted || self.at_sources {
             return;
         }
         if !self.marked.remove(&e.path) {
@@ -124,6 +275,9 @@ impl Picker {
 
     /// Marks every importable file in this folder (or unmarks them if all are marked).
     pub fn toggle_all(&mut self) {
+        if self.at_sources {
+            return;
+        }
         let files: Vec<PathBuf> = self
             .entries
             .iter()
@@ -147,6 +301,19 @@ impl Picker {
         match self.selected() {
             Some(e) if !e.is_dir && e.accepted => vec![e.path.clone()],
             _ => vec![],
+        }
+    }
+}
+
+impl FsEntry {
+    /// A short note after the name, for files that need a word of warning.
+    pub fn note(&self) -> Option<&'static str> {
+        if self.link_only {
+            Some("link only: download it as PDF or Word in Google Drive first")
+        } else if self.online_only {
+            Some("online only")
+        } else {
+            None
         }
     }
 }
@@ -176,7 +343,12 @@ mod tests {
         std::fs::write(dir.join("b.exe"), "x").unwrap();
         std::fs::write(dir.join("sub/c.md"), "x").unwrap();
         let acc = vec!["pdf".to_string(), "md".to_string()];
-        let mut p = Picker::new(dir.clone(), &acc);
+        let mut p = Picker::with_clouds(dir.clone(), vec![], &acc);
+        assert!(p.at_sources);
+        assert!(p.entries[0].name.starts_with("This folder"));
+        p.toggle();
+        assert!(p.marked.is_empty());
+        assert!(p.enter(&acc));
         assert_eq!(p.entries[0].name, "sub");
         assert!(
             !p.entries
@@ -192,5 +364,60 @@ mod tests {
         p.toggle_all();
         assert_eq!(p.chosen(), vec![dir.join("a.pdf")]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lists_cloud_drives_and_returns_to_them() {
+        let dir = std::env::temp_dir().join(format!("hippo-picker-cloud-{}", std::process::id()));
+        let drive = dir.join("GoogleDrive-ann@acme.com");
+        std::fs::create_dir_all(drive.join("My Drive")).unwrap();
+        std::fs::write(drive.join("Plan.gdoc"), "{}").unwrap();
+        let acc = vec!["pdf".to_string()];
+        let cloud = CloudFolder {
+            service: "Google Drive".into(),
+            account: Some("ann@acme.com".into()),
+            path: drive.clone(),
+        };
+        let mut p = Picker::with_clouds(dir.clone(), vec![cloud], &acc);
+        assert_eq!(p.title(), "Import from · Enter opens");
+        let i = p
+            .entries
+            .iter()
+            .position(|e| e.name == "Google Drive (ann@acme.com)")
+            .unwrap();
+        p.sel = i;
+        assert!(p.enter(&acc));
+        assert_eq!(p.dir, drive);
+        let link = p.entries.iter().find(|e| e.name == "Plan.gdoc").unwrap();
+        assert!(!link.accepted && link.note().unwrap().starts_with("link only"));
+        p.back(&acc);
+        assert!(p.at_sources);
+        assert_eq!(p.selected().unwrap().name, "Google Drive (ann@acme.com)");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn counts_online_only_files_before_an_import() {
+        let files = vec![
+            PathBuf::from("a.pdf"),
+            PathBuf::from("b.pdf"),
+            PathBuf::from("c.pdf"),
+        ];
+        let d = download_of(&files, |p| {
+            (p != Path::new("a.pdf")).then_some(3 * 1024 * 1024)
+        });
+        assert_eq!(d.online, [PathBuf::from("b.pdf"), PathBuf::from("c.pdf")]);
+        assert_eq!(
+            d.question(),
+            "2 of 3 files are online only (6 MB). Enter downloads and imports them · x imports only the 1 on this computer · Esc cancels"
+        );
+        assert!(download_of(&files, |_| None).online.is_empty());
+    }
+
+    #[test]
+    fn sizes_read_well() {
+        assert_eq!(size(10), "1 KB");
+        assert_eq!(size(5 * 1024 * 1024), "5 MB");
+        assert_eq!(size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
     }
 }

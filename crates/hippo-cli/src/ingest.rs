@@ -17,6 +17,8 @@ const MAX_FILES: usize = 500;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stage {
     Queued,
+    /// The cloud app is fetching an online-only file before it can be uploaded.
+    Downloading,
     Uploading,
     Processing(String),
     Done,
@@ -27,6 +29,7 @@ impl Stage {
     pub fn label(&self) -> String {
         match self {
             Stage::Queued => "queued".into(),
+            Stage::Downloading => "downloading".into(),
             Stage::Uploading => "uploading".into(),
             Stage::Processing(s) => s.clone(),
             Stage::Done => "imported".into(),
@@ -139,15 +142,57 @@ pub async fn check(client: &Client, job_id: &str) -> Stage {
     }
 }
 
+/// Splits files into those to import and the online-only ones left out.
+/// With `download` nothing is left out: reading such a file makes the cloud app fetch it.
+pub fn leave_out_online(
+    files: Vec<PathBuf>,
+    download: bool,
+    online_only: impl Fn(&Path) -> bool,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    if download {
+        return (files, Vec::new());
+    }
+    files.into_iter().partition(|f| !online_only(f))
+}
+
+fn is_online_only(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| hippo_core::clouds::online_only(&m))
+}
+
+pub struct Options {
+    pub recursive: bool,
+    pub download: bool,
+    pub wait: bool,
+    pub json: bool,
+}
+
 pub async fn run(
     client: &Client,
     paths: &[PathBuf],
     folder: &str,
-    recursive: bool,
-    wait: bool,
-    json_out: bool,
+    opts: Options,
 ) -> anyhow::Result<()> {
-    let files = collect_files(paths, recursive)?;
+    let Options {
+        recursive,
+        download,
+        wait,
+        json: json_out,
+    } = opts;
+    let (files, left_out) =
+        leave_out_online(collect_files(paths, recursive)?, download, is_online_only);
+    if !left_out.is_empty() {
+        eprintln!(
+            "{} online-only file(s) left out: their content is not on this computer. Add --download to fetch and import them.",
+            left_out.len()
+        );
+    }
+    if files.is_empty() {
+        return Err(Error::InvalidInput(
+            "Nothing imported: every file is online only. Add --download to fetch them first."
+                .into(),
+        )
+        .into());
+    }
     let accepted = client
         .entitlement()
         .await
@@ -242,7 +287,8 @@ pub async fn run(
             .iter()
             .map(|(p, id, s)| json!({ "file": p.display().to_string(), "job_id": id, "state": s.label() }))
             .collect();
-        print_json(&json!({ "folder": folder, "files": items }));
+        let skipped: Vec<String> = left_out.iter().map(|p| p.display().to_string()).collect();
+        print_json(&json!({ "folder": folder, "files": items, "online_only_left_out": skipped }));
     } else if wait {
         let msg = format!("{done} of {} imported into {folder}", jobs.len());
         if failed == 0 && done == jobs.len() {
@@ -283,6 +329,18 @@ mod tests {
         let files = collect_files(std::slice::from_ref(&dir), true).unwrap();
         assert_eq!(files.len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn online_only_files_are_left_out_unless_download() {
+        let files = vec![PathBuf::from("here.pdf"), PathBuf::from("cloud.pdf")];
+        let online = |p: &Path| p == Path::new("cloud.pdf");
+        let (keep, out) = leave_out_online(files.clone(), false, online);
+        assert_eq!(keep, [PathBuf::from("here.pdf")]);
+        assert_eq!(out, [PathBuf::from("cloud.pdf")]);
+        let (keep, out) = leave_out_online(files, true, online);
+        assert_eq!(keep.len(), 2);
+        assert!(out.is_empty());
     }
 
     #[test]
