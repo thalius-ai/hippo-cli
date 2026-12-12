@@ -29,7 +29,7 @@ for pair in "linux-x64:amd64" "linux-arm64:arm64"; do
 Package: hippo
 Version: $deb_version
 Architecture: $arch
-Maintainer: Thalius AI AB <developers@thalius.ai>
+Maintainer: Thalius AI AB <support@thalius.ai>
 Installed-Size: $size
 Section: utils
 Priority: optional

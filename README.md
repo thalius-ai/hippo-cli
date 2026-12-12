@@ -18,7 +18,9 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
+  <a href="#macos">macOS</a> ·
+  <a href="#linux">Linux</a> ·
+  <a href="#windows">Windows</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#everyday-use">Everyday use</a> ·
   <a href="#the-full-screen-app">Full-screen app</a> ·
@@ -41,105 +43,83 @@
 
 ## Install
 
-| | macOS | Ubuntu / Debian | Other Linux |
-| --- | :---: | :---: | :---: |
-| [Homebrew](#homebrew) | ✓ recommended | ✓ | ✓ |
-| [apt](#apt-ubuntu-and-debian) | | ✓ recommended | |
-| [npm](#npm) | ✓ | ✓ | ✓ |
-| [Install script](#install-script) | ✓ | ✓ | ✓ recommended |
-| [Download](#download) | ✓ | ✓ | ✓ |
+hippo is new and its packages go live one by one. Each table says what works today; the rest follows soon.
 
-Supported: macOS 12 or newer (Apple silicon and Intel), Ubuntu 22.04 or newer, Debian 11 or newer, and any Linux on x64 or arm64. On Linux, hippo is a single static program with no dependencies, so it also runs on Fedora, Arch, Alpine and in containers.
+### macOS
 
-### Homebrew
+macOS 12 or newer, on Apple silicon or Intel.
 
-macOS and Linux:
+| Way | Command | Status |
+| --- | --- | --- |
+| Homebrew | `brew install thalius-ai/tap/hippo` | Coming soon |
+| npm | `npm install -g @thalius/hippo` | Coming soon |
+| Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | With the first release |
+| Download | `hippo-<version>-macos-universal.tar.gz` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | With the first release |
+| From source | [Build from source](#build-from-source) | **Available now** |
 
-```sh
-brew install thalius-ai/tap/hippo
-```
+- **Homebrew** keeps hippo up to date with `brew upgrade` and installs shell completions and man pages.
+- **npm** needs Node.js 18 or newer. It installs only the program for your Mac and runs nothing during installation.
 
-Updates come with `brew upgrade`. Shell completions and man pages are installed for you.
+### Linux
 
-### apt (Ubuntu and Debian)
+Ubuntu 22.04 or newer, Debian 11 or newer, and any other Linux on x64 or arm64: Fedora, Arch, Alpine, Raspberry Pi OS (64-bit) and containers. hippo is one program with no dependencies.
 
-Add the Thalius package repository once:
+| Way | Command | Status |
+| --- | --- | --- |
+| apt (Ubuntu, Debian) | `sudo apt install hippo`, after adding the repository below | Coming soon |
+| Homebrew | `brew install thalius-ai/tap/hippo` | Coming soon |
+| npm | `npm install -g @thalius/hippo` | Coming soon |
+| Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | With the first release |
+| `.deb` file | `sudo apt install ./hippo_<version>_amd64.deb` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | With the first release |
+| Download | `hippo-<version>-linux-x64.tar.gz` or `hippo-<version>-linux-arm64.tar.gz` | With the first release |
+| From source | [Build from source](#build-from-source) | **Available now** |
+
+**apt** will be the usual way on Ubuntu and Debian. Add the repository once, then install:
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://apt.thalius.ai/hippo.gpg | sudo tee /etc/apt/keyrings/thalius-hippo.gpg > /dev/null
-sudo tee /etc/apt/sources.list.d/thalius-hippo.sources > /dev/null <<'EOF'
-Types: deb
-URIs: https://apt.thalius.ai
-Suites: stable
-Components: main
-Signed-By: /etc/apt/keyrings/thalius-hippo.gpg
-EOF
+printf 'Types: deb\nURIs: https://apt.thalius.ai\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/thalius-hippo.gpg\n' \
+  | sudo tee /etc/apt/sources.list.d/thalius-hippo.sources > /dev/null
+sudo apt update && sudo apt install hippo
 ```
 
-Then install:
-
-```sh
-sudo apt update
-sudo apt install hippo
-```
-
-Updates come with `sudo apt upgrade`. Works on amd64 and arm64 (Raspberry Pi 4 and 5 included).
-
-### npm
-
-Needs Node.js 18 or newer:
-
-```sh
-npm install -g @thalius/hippo
-```
-
-npm installs only the program for your computer; nothing runs during installation. Updates: `npm update -g @thalius/hippo`.
-
-### Install script
-
-For servers, containers and any Linux:
-
-```sh
-curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh | sh
-```
-
-The script downloads the latest release, checks it against the published SHA-256 checksums and installs it to `~/.local/bin`. Nothing runs as root. To install elsewhere or pin a version:
-
-```sh
-curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \
-  | HIPPO_INSTALL_DIR=/usr/local/bin HIPPO_VERSION=0.1.0 sh
-```
-
-In a Dockerfile:
+**The install script** suits servers and containers. It checks the download against the published SHA-256 checksums and installs to `~/.local/bin`, without root. `HIPPO_INSTALL_DIR` and `HIPPO_VERSION` pick the folder and the version, for example in a Dockerfile:
 
 ```dockerfile
 RUN curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \
     | HIPPO_INSTALL_DIR=/usr/local/bin sh
 ```
 
-### Download
+### Windows
 
-Every [release](https://github.com/thalius-ai/hippo-cli/releases) has:
+A Windows version is planned. Until then, run hippo in [WSL](https://learn.microsoft.com/windows/wsl/install), the Windows Subsystem for Linux. In PowerShell:
 
-| File | For |
-| --- | --- |
-| `hippo-<version>-macos-universal.tar.gz` | macOS, Apple silicon and Intel |
-| `hippo-<version>-linux-x64.tar.gz` | Linux on x64 |
-| `hippo-<version>-linux-arm64.tar.gz` | Linux on arm64 |
-| `hippo_<version>_amd64.deb`, `hippo_<version>_arm64.deb` | Ubuntu and Debian without the repository: `sudo apt install ./hippo_<version>_amd64.deb` |
-| `SHA256SUMS` | Checksums of all of the above |
+```powershell
+wsl --install -d Ubuntu
+```
 
-Each archive holds the `hippo` program, shell completions and man pages. To check that a download was built here from this repository:
+Then open Ubuntu and follow the [Linux](#linux) instructions.
+
+### Build from source
+
+Works today on macOS and Linux. Install Rust from [rustup.rs](https://rustup.rs), then:
+
+```sh
+cargo install --locked --git https://github.com/thalius-ai/hippo-cli hippo-cli
+hippo --version
+```
+
+`hippo` lands in `~/.cargo/bin`. For the man pages and shell completions, see [Help](#help) and [Shell completions](#shell-completions).
+
+### Check a download
+
+Every release carries `SHA256SUMS` and build attestations, so you can confirm a file was built here from this repository:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify hippo-<version>-linux-x64.tar.gz --repo thalius-ai/hippo-cli
 ```
-
-### Windows
-
-Not yet. Until there is a Windows build, install hippo in [WSL](https://learn.microsoft.com/windows/wsl/install) with the Linux instructions above.
 
 ### More package catalogues
 
@@ -153,7 +133,7 @@ Planned, so hippo can be installed with each system's own tools:
 | Fedora COPR | `sudo dnf copr enable thalius/hippo && sudo dnf install hippo` |
 | Arch User Repository | `yay -S hippo-bin` |
 | Nix | `nix profile install nixpkgs#hippo` |
-| winget, Scoop | With the Windows build |
+| winget, Scoop | With the Windows version |
 
 ---
 
@@ -258,6 +238,8 @@ hippo search --help
 man hippo                    # the manual, with examples
 man hippo-search             # one page per command
 ```
+
+Built from source? Write the man pages with `hippo man --dir ~/.local/share/man/man1`.
 
 ---
 
@@ -390,6 +372,7 @@ Homebrew and apt install them for you. After npm, the install script or a downlo
 | apt | `sudo apt update && sudo apt upgrade` | `sudo apt remove hippo` |
 | npm | `npm update -g @thalius/hippo` | `npm uninstall -g @thalius/hippo` |
 | Install script | Run the script again | `rm ~/.local/bin/hippo` |
+| From source | Run the `cargo install` line again | `cargo uninstall hippo-cli` |
 
 Run `hippo logout` first if you also want to revoke this computer's access. Settings live in `~/.config/hippo/` on Linux and `~/Library/Application Support/ai.thalius.hippo/` on macOS.
 
@@ -409,7 +392,7 @@ Run `hippo logout` first if you also want to revoke this computer's access. Sett
 | `command not found: hippo` after the install script | Add `~/.local/bin` to your `PATH`, as the script suggests. |
 | Odd characters in `hippo cli` | Use a terminal with UTF-8 and a font that has box-drawing characters (any modern terminal does). |
 
-Still stuck? [Open an issue](https://github.com/thalius-ai/hippo-cli/issues) with the command you ran and what it printed. Leave out anything private.
+Still stuck? Write to [support@thalius.ai](mailto:support@thalius.ai) or [open an issue](https://github.com/thalius-ai/hippo-cli/issues) with the command you ran and what it printed. Leave out anything private.
 
 ---
 
@@ -424,7 +407,7 @@ Found a security problem? Report it privately through [GitHub security advisorie
 
 ## Contributing
 
-Bug reports and ideas are welcome as [issues](https://github.com/thalius-ai/hippo-cli/issues). To build hippo yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports and ideas are welcome as [issues](https://github.com/thalius-ai/hippo-cli/issues); questions go to [support@thalius.ai](mailto:support@thalius.ai). To work on hippo, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

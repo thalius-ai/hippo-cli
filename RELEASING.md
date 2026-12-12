@@ -1,0 +1,101 @@
+# Releasing hippo (repository owner)
+
+The owner's checklist: what to set up once so a release reaches every channel, and how to cut a release. Tick items as they are done; the README's install tables turn from "Coming soon" to available as each channel goes live.
+
+## 1. One-time setup
+
+| # | Item | Where | Needed for | Status |
+| :---: | --- | --- | --- | --- |
+| 1 | Mailbox `support@thalius.ai` | Mail provider | Contact in README and `.deb` packages | ☐ |
+| 2 | Repository `thalius-ai/hippo-cli`, public, Actions on | GitHub | Everything | ☑ |
+| 3 | Private vulnerability reporting on | GitHub → hippo-cli → Settings → Security | README "Privacy and security" link | ☐ |
+| 4 | Repository `thalius-ai/homebrew-tap` + deploy key with write access, private key in secret `HOMEBREW_TAP_SSH_KEY` | GitHub | `brew install thalius-ai/tap/hippo` | ☐ |
+| 5 | npm organisation `thalius` and trusted publishers for 5 packages | npmjs.com | `npm install -g @thalius/hippo` | ☐ |
+| 6 | Apt signing key, private key in secret `APT_GPG_KEY` | GitHub secrets | apt repository | ☐ |
+| 7 | R2 bucket served at `apt.thalius.ai`, API token in secrets | Cloudflare | apt repository | ☐ |
+| 8 | Apple Developer Program for Thalius AI AB, Developer ID certificate and notarization password in secrets | developer.apple.com | Signed macOS downloads, no Gatekeeper warning | ☐ |
+
+The release workflow skips any channel whose secrets are missing and says so, so a release can go out before every item is ticked.
+
+### 4. Homebrew tap
+
+1. Create the public repository `thalius-ai/homebrew-tap` with a README.
+2. Make an SSH key pair for it (`ssh-keygen -t ed25519 -N "" -f tap_key`).
+3. In homebrew-tap → Settings → Deploy keys, add `tap_key.pub` with **Allow write access**.
+4. In hippo-cli → Settings → Secrets and variables → Actions, add secret `HOMEBREW_TAP_SSH_KEY` with the contents of `tap_key`. Delete both files.
+
+### 5. npm
+
+1. Sign in at npmjs.com with two-factor authentication on.
+2. Create the free organisation `thalius` (Add organisation, unlimited public packages).
+3. For each package, add a trusted publisher of type GitHub Actions: organisation `thalius-ai`, repository `hippo-cli`, workflow `release.yml`. Packages: `@thalius/hippo`, `@thalius/hippo-darwin-arm64`, `@thalius/hippo-darwin-x64`, `@thalius/hippo-linux-x64`, `@thalius/hippo-linux-arm64`.
+4. Release within 48 hours: npm drops a trusted publisher that is not used in that time. If it lapses, add it again.
+
+No npm token is stored anywhere; npm checks that the publish comes from this repository's release workflow.
+
+### 6. Apt signing key
+
+Make a signing key without a passphrase, used only for this repository:
+
+```sh
+export GNUPGHOME="$(mktemp -d)"
+gpg --batch --passphrase '' --quick-gen-key "Thalius hippo apt <support@thalius.ai>" ed25519 sign 5y
+gpg --armor --export-secret-keys | gh secret set APT_GPG_KEY --repo thalius-ai/hippo-cli
+gpg --armor --export > hippo-apt-public.asc     # keep; the workflow publishes it too
+```
+
+Keep an offline copy of the secret key in the company password manager. Losing it means every apt user must re-add the repository.
+
+### 7. Cloudflare R2 for apt.thalius.ai
+
+1. Cloudflare → R2 → Create bucket `hippo-apt` (location automatic).
+2. Bucket → Settings → Custom domains → Connect `apt.thalius.ai`.
+3. R2 → Manage API tokens → Create API token: permission **Object Read & Write**, only bucket `hippo-apt`.
+4. In hippo-cli → Settings → Secrets and variables → Actions:
+   - secrets `R2_ACCOUNT_ID` (shown on the R2 overview), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`;
+   - variable `APT_R2_BUCKET` = `hippo-apt`.
+
+### 8. Apple signing and notarization
+
+Needs a paid Apple Developer Program membership for the company (yearly fee, D-U-N-S number).
+
+1. On a Mac, Keychain Access → Certificate Assistant → Request a Certificate From a Certificate Authority, saved to disk.
+2. developer.apple.com → Certificates → **Developer ID Application** → upload the request, download the certificate, open it.
+3. In Keychain Access, export the certificate with its private key as `hippo.p12` with a strong password.
+4. appleid.apple.com → Sign-In and Security → App-Specific Passwords → create one named "hippo notarization".
+5. Secrets in hippo-cli:
+   - `APPLE_CERT_P12`: `base64 -i hippo.p12 | pbcopy`, then paste;
+   - `APPLE_CERT_PASSWORD`: the export password;
+   - `APPLE_TEAM_ID`: the 10-character team id from developer.apple.com → Membership;
+   - `APPLE_ID`: the Apple ID e-mail of the account;
+   - `APPLE_APP_PASSWORD`: the app-specific password.
+
+## 2. Cut a release
+
+1. Set `version` in the root `Cargo.toml` (for example `0.1.0`), run `cargo build` so `Cargo.lock` follows, open a PR and merge it.
+2. Optional dry run: Actions → release → Run workflow (dry run on). It builds every file and publishes nothing.
+3. Tag and push:
+
+   ```sh
+   git checkout main && git pull
+   git tag v0.1.0 && git push origin v0.1.0
+   ```
+
+4. Watch Actions → release. When it is green:
+   - [Releases](https://github.com/thalius-ai/hippo-cli/releases) has the archives, `.deb` files, `install.sh` and `SHA256SUMS`;
+   - `brew install thalius-ai/tap/hippo` works;
+   - `npm view @thalius/hippo version` shows the new version;
+   - `curl -fsSL https://apt.thalius.ai/dists/stable/InRelease` answers.
+5. In the README, change each channel that now works from "Coming soon" to its plain command.
+
+## 3. Later: more catalogues
+
+| Catalogue | What it takes |
+| --- | --- |
+| Homebrew core | A few releases and some users first; then a formula PR to Homebrew that builds from source |
+| Ubuntu PPA | Launchpad account and team, a source package that builds with vendored crates |
+| Debian archive | A Debian maintainer to sponsor the package |
+| Fedora COPR | COPR project with a spec file; builds from the release archives |
+| Arch User Repository | `hippo-bin` PKGBUILD that downloads the release archives |
+| Nix | PR to nixpkgs |
+| winget, Scoop | A Windows build first |

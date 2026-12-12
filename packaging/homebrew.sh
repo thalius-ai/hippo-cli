@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # homebrew.sh VERSION DIST_DIR
 # Writes Formula/hippo.rb for the tap thalius-ai/homebrew-tap and pushes it.
-# Without HOMEBREW_TAP_TOKEN it only prints the formula.
+# Pushes with the tap's deploy key (secret HOMEBREW_TAP_SSH_KEY). Without it, only prints the formula.
 set -euo pipefail
 version="$1"; dist="$2"
 base="https://github.com/thalius-ai/hippo-cli/releases/download/v$version"
@@ -45,18 +45,23 @@ end
 EOF
 )"
 
-if [ -z "${TAP_TOKEN:-}" ]; then
-  echo "HOMEBREW_TAP_TOKEN not set: formula not pushed."
+if [ -z "${TAP_SSH_KEY:-}" ]; then
+  echo "HOMEBREW_TAP_SSH_KEY not set: formula not pushed."
   echo "$formula"
   exit 0
 fi
+keyfile="$(mktemp)"
+trap 'rm -f "$keyfile"' EXIT
+printf '%s\n' "$TAP_SSH_KEY" > "$keyfile"
+chmod 600 "$keyfile"
+export GIT_SSH_COMMAND="ssh -i $keyfile -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 work="$(mktemp -d)"
-git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/thalius-ai/homebrew-tap.git" "$work"
+git clone --depth 1 git@github.com:thalius-ai/homebrew-tap.git "$work"
 mkdir -p "$work/Formula"
 echo "$formula" > "$work/Formula/hippo.rb"
 cd "$work"
 git config user.name "hippo release"
-git config user.email "developers@thalius.ai"
+git config user.email "support@thalius.ai"
 git add Formula/hippo.rb
 git commit -m "hippo $version"
 git push origin HEAD
