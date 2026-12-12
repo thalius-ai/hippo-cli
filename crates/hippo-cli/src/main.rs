@@ -2,7 +2,6 @@ mod ai_cmd;
 mod chat;
 mod commands;
 mod ingest;
-mod listing;
 mod man;
 mod model;
 mod output;
@@ -175,15 +174,6 @@ enum Command {
         #[arg(long, short)]
         data: Option<String>,
     },
-    /// Call a reading tool of the Hippocampus MCP server and print its text.
-    #[command(hide = true)]
-    Mcp {
-        /// open, read or find.
-        tool: String,
-        /// Arguments as JSON, e.g. '{"address": "/"}'.
-        #[arg(default_value = "{}")]
-        args: String,
-    },
     /// Print shell completions (bash, zsh, fish, elvish, powershell).
     Completions { shell: Shell },
     /// Print the man page, or write all man pages into a folder.
@@ -291,13 +281,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Cli => tui::run(client).await,
         Command::Api { method, path, data } => {
             commands::api(&client, &method, &path, data.as_deref()).await
-        }
-        Command::Mcp { tool, args } => {
-            let args: serde_json::Value = serde_json::from_str(&args).map_err(|e| {
-                hippo_core::Error::InvalidInput(format!("arguments are not JSON: {e}"))
-            })?;
-            println!("{}", client.mcp_call(&tool, args).await?);
-            Ok(())
         }
         Command::Completions { .. } | Command::Man { .. } => Ok(()),
     }

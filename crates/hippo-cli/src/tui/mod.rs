@@ -5,6 +5,7 @@
 mod files;
 mod views;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,13 +14,11 @@ use hippo_core::Client;
 use hippo_core::ai::AiConfig;
 use hippo_core::api::SearchRequest;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use serde_json::json;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::chat::{self, Exchange};
 use crate::ingest::{self, Stage};
-use crate::listing::{self, Kind, Listing};
 use crate::model::{self, Hit, Plan};
 use files::Picker;
 
@@ -37,8 +36,8 @@ pub enum Msg {
     ChatHits(u64, Vec<Hit>),
     ChatText(u64, String),
     ChatDone(u64, Result<String, String>),
-    Listing(String, bool, Result<Listing, String>),
-    Reading(String, bool, Result<(String, Option<String>), String>),
+    Folders(Result<Vec<String>, String>),
+    Summary(String, Result<String, String>),
     ImportStage(usize, Stage),
 }
 
@@ -57,19 +56,12 @@ pub struct ChatItem {
     pub state: ChatState,
 }
 
-pub struct Level {
-    pub address: String,
-    pub listing: Option<Result<Listing, String>>,
-    pub sel: usize,
-    pub loading_more: bool,
-}
-
-pub struct Reading {
-    pub address: String,
-    pub title: String,
-    pub text: Option<Result<String, String>>,
-    pub cursor: Option<String>,
-    pub scroll: u16,
+/// One row of the Browse view: a folder directly inside the current one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRow {
+    pub name: String,
+    pub path: String,
+    pub has_children: bool,
 }
 
 pub struct ImportItem {
@@ -100,8 +92,10 @@ pub struct App {
     pub searched: bool,
     seq: u64,
     // Browse
-    pub levels: Vec<Level>,
-    pub reading: Option<Reading>,
+    pub folders: Option<Result<Vec<String>, String>>,
+    pub browse_path: String,
+    pub browse_sel: usize,
+    pub summaries: HashMap<String, Result<String, String>>,
     // Import
     pub target: String,
     pub picker: Picker,
@@ -141,8 +135,10 @@ pub async fn run(client: Client) -> anyhow::Result<()> {
         searching: false,
         searched: false,
         seq: 0,
-        levels: Vec::new(),
-        reading: None,
+        folders: None,
+        browse_path: String::new(),
+        browse_sel: 0,
+        summaries: HashMap::new(),
         target: String::new(),
         picking: true,
         imports: Vec::new(),
@@ -155,9 +151,39 @@ pub async fn run(client: Client) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn folder_of(address: &str) -> Option<String> {
-    let f = address.trim_matches('/');
-    (!f.is_empty()).then(|| f.to_string())
+/// The folders directly inside `path` ("" is the top), built from the full folder names
+/// ("Drive Test/QA skill run"); a parent that only exists through its children is shown too.
+pub fn children(all: &[String], path: &str) -> Vec<FolderRow> {
+    let mut rows: Vec<FolderRow> = Vec::new();
+    for f in all {
+        let rest = if path.is_empty() {
+            Some(f.as_str())
+        } else {
+            f.strip_prefix(path).and_then(|r| r.strip_prefix('/'))
+        };
+        let Some(rest) = rest.filter(|r| !r.is_empty()) else {
+            continue;
+        };
+        let (name, deeper) = match rest.split_once('/') {
+            Some((n, _)) => (n, true),
+            None => (rest, false),
+        };
+        let full = if path.is_empty() {
+            name.to_string()
+        } else {
+            format!("{path}/{name}")
+        };
+        match rows.iter_mut().find(|r| r.path == full) {
+            Some(r) => r.has_children |= deeper,
+            None => rows.push(FolderRow {
+                name: name.to_string(),
+                path: full,
+                has_children: deeper,
+            }),
+        }
+    }
+    rows.sort_by_key(|r| r.name.to_lowercase());
+    rows
 }
 
 impl App {
@@ -252,39 +278,19 @@ impl App {
                 self.refresh_plan();
             }
             Msg::ChatHits(..) | Msg::ChatText(..) | Msg::ChatDone(..) => {}
-            Msg::Listing(address, more, r) => {
-                if let Some(level) = self.levels.iter_mut().find(|l| l.address == address) {
-                    level.loading_more = false;
-                    match (more, r, level.listing.as_mut()) {
-                        (true, Ok(next), Some(Ok(cur))) => {
-                            cur.entries.extend(next.entries);
-                            cur.more_cursor = next.more_cursor;
-                        }
-                        (_, r, _) => level.listing = Some(r),
-                    }
-                }
+            Msg::Folders(r) => {
+                self.folders = Some(r);
+                self.browse_sel = self.browse_sel.min(self.rows().len().saturating_sub(1));
+                self.load_summary();
             }
-            Msg::Reading(address, more, r) => {
-                if let Some(rd) = self.reading.as_mut().filter(|rd| rd.address == address) {
-                    match (more, r, rd.text.as_mut()) {
-                        (true, Ok((t, c)), Some(Ok(cur))) => {
-                            cur.push_str("\n\n");
-                            cur.push_str(&t);
-                            rd.cursor = c;
-                        }
-                        (_, Ok((t, c)), _) => {
-                            rd.text = Some(Ok(t));
-                            rd.cursor = c;
-                        }
-                        (_, Err(e), _) => rd.text = Some(Err(e)),
-                    }
-                }
+            Msg::Summary(name, r) => {
+                self.summaries.insert(name, r);
             }
             Msg::ImportStage(i, stage) => {
                 if let Some(item) = self.imports.get_mut(i) {
                     item.stage = stage;
                 }
-                if !self.imports.is_empty() && self.imports.iter().all(|i| i.stage.finished()) {
+                if self.import_done() {
                     let ok = self
                         .imports
                         .iter()
@@ -299,13 +305,8 @@ impl App {
                         false,
                     );
                     self.refresh_plan();
-                    if let Some(l) = self
-                        .levels
-                        .iter_mut()
-                        .find(|l| folder_of(&l.address).as_deref() == Some(self.target.as_str()))
-                    {
-                        l.listing = None;
-                    }
+                    self.summaries.remove(&self.target);
+                    self.load_folders();
                 }
             }
         }
@@ -411,136 +412,89 @@ impl App {
 
     // ---------- Browse ----------
 
-    pub fn level(&self) -> Option<&Level> {
-        self.levels.last()
+    fn load_folders(&self) {
+        let c = self.client.clone();
+        self.spawn(async move {
+            let r = c
+                .folders()
+                .await
+                .map(|v| model::folders(&v).into_iter().map(|f| f.name).collect())
+                .map_err(|e| e.to_string());
+            Msg::Folders(r)
+        });
     }
 
-    pub fn selected_entry(&self) -> Option<&listing::Entry> {
-        let l = self.level()?;
-        match &l.listing {
-            Some(Ok(list)) => list.entries.get(l.sel),
-            _ => None,
+    /// The folders inside the one Browse is in.
+    pub fn rows(&self) -> Vec<FolderRow> {
+        match &self.folders {
+            Some(Ok(all)) => children(all, &self.browse_path),
+            _ => Vec::new(),
         }
     }
 
-    fn load_level(&self, address: &str, cursor: Option<String>) {
-        let c = self.client.clone();
-        let a = address.to_string();
-        let more = cursor.is_some();
-        self.spawn(async move {
-            let mut args = json!({ "address": a });
-            if let Some(cur) = cursor {
-                args["cursor"] = json!(cur);
-            }
-            let r = c
-                .mcp_call("open", args)
-                .await
-                .map(|t| listing::parse(&t))
-                .map_err(|e| e.to_string());
-            Msg::Listing(a, more, r)
-        });
+    pub fn selected_row(&self) -> Option<FolderRow> {
+        self.rows().into_iter().nth(self.browse_sel)
     }
 
-    fn open_level(&mut self, address: String) {
-        self.reading = None;
-        self.levels.push(Level {
-            address: address.clone(),
-            listing: None,
-            sel: 0,
-            loading_more: false,
-        });
-        self.load_level(&address, None);
+    /// Whether a folder with this exact name exists (a parent shown only through its
+    /// children has no summary of its own).
+    pub fn is_real_folder(&self, path: &str) -> bool {
+        matches!(&self.folders, Some(Ok(all)) if all.iter().any(|f| f == path))
     }
 
-    fn read(&mut self, address: String, title: String) {
-        self.reading = Some(Reading {
-            address: address.clone(),
-            title,
-            text: None,
-            cursor: None,
-            scroll: 0,
-        });
-        let c = self.client.clone();
-        self.spawn(async move {
-            let r = c
-                .mcp_call("read", json!({ "address": address }))
-                .await
-                .map(|t| listing::read_text(&t))
-                .map_err(|e| e.to_string());
-            Msg::Reading(address, false, r)
-        });
-    }
-
-    fn read_more(&mut self) {
-        let Some(rd) = &self.reading else { return };
-        let Some(cursor) = rd.cursor.clone() else {
+    fn load_summary(&mut self) {
+        let Some(row) = self.selected_row() else {
             return;
         };
-        let address = rd.address.clone();
+        if self.summaries.contains_key(&row.path) || !self.is_real_folder(&row.path) {
+            return;
+        }
+        self.summaries.insert(row.path.clone(), Ok(String::new()));
         let c = self.client.clone();
         self.spawn(async move {
             let r = c
-                .mcp_call("read", json!({ "address": address, "cursor": cursor }))
+                .folder_summary(&row.path)
                 .await
-                .map(|t| listing::read_text(&t))
+                .map(|v| model::folder_summary(&v))
                 .map_err(|e| e.to_string());
-            Msg::Reading(address, true, r)
+            Msg::Summary(row.path, r)
         });
     }
 
     fn browse_forward(&mut self) {
-        let Some(e) = self.selected_entry().cloned() else {
-            return;
-        };
-        match e.kind {
-            Kind::Folder | Kind::Document => self.open_level(e.address),
-            Kind::Section => self.read(e.address, e.title),
+        match self.selected_row() {
+            Some(row) if row.has_children => {
+                self.browse_path = row.path;
+                self.browse_sel = 0;
+                self.load_summary();
+            }
+            Some(_) => self.say("No folders inside this one.", false),
+            None => {}
         }
     }
 
     fn browse_back(&mut self) {
-        if self.reading.take().is_some() {
+        if self.browse_path.is_empty() {
             return;
         }
-        if self.levels.len() > 1 {
-            self.levels.pop();
-        }
+        let came_from = std::mem::take(&mut self.browse_path);
+        self.browse_path = came_from
+            .rsplit_once('/')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default();
+        self.browse_sel = self
+            .rows()
+            .iter()
+            .position(|r| r.path == came_from)
+            .unwrap_or(0);
+        self.load_summary();
     }
 
-    fn browse_move(&mut self, down: bool) {
-        let Some(level) = self.levels.last_mut() else {
-            return;
-        };
-        let (n, cursor) = match &level.listing {
-            Some(Ok(l)) => (l.entries.len(), l.more_cursor.clone()),
-            _ => (0, None),
-        };
-        if down {
-            if level.sel + 1 < n {
-                level.sel += 1;
-            } else if let (Some(c), false) = (cursor, level.loading_more) {
-                level.loading_more = true;
-                let a = level.address.clone();
-                self.load_level(&a, Some(c));
-            }
-        } else {
-            level.sel = level.sel.saturating_sub(1);
-        }
-    }
-
-    /// The folder the Browse view is in (for "search / chat / import here").
+    /// The folder "chat / search / import here" applies to: the highlighted one, else the one open.
     fn browse_folder(&self) -> Option<String> {
-        let l = self.level()?;
-        let is_doc = matches!(&l.listing, Some(Ok(list)) if list.is_document);
-        let addr = if is_doc {
-            listing::parent(&l.address)
-        } else {
-            l.address.clone()
-        };
-        match self.selected_entry() {
-            Some(e) if e.kind == Kind::Folder && !is_doc => folder_of(&e.address),
-            _ => folder_of(&addr),
-        }
+        self.selected_row()
+            .map(|r| r.path)
+            .or_else(|| (!self.browse_path.is_empty()).then(|| self.browse_path.clone()))
     }
 
     // ---------- Import ----------
@@ -706,54 +660,21 @@ impl App {
             },
             Tab::Browse => match k.code {
                 KeyCode::Up | KeyCode::Char('k') => {
-                    if let Some(r) = self.reading.as_mut() {
-                        r.scroll = r.scroll.saturating_sub(1);
-                    } else {
-                        self.browse_move(false);
-                    }
+                    self.browse_sel = self.browse_sel.saturating_sub(1);
+                    self.load_summary();
                 }
                 KeyCode::Down | KeyCode::Char('j') => {
-                    if let Some(r) = self.reading.as_mut() {
-                        r.scroll = r.scroll.saturating_add(1);
-                    } else {
-                        self.browse_move(true);
-                    }
+                    self.browse_sel =
+                        (self.browse_sel + 1).min(self.rows().len().saturating_sub(1));
+                    self.load_summary();
                 }
-                KeyCode::PageUp => {
-                    if let Some(r) = self.reading.as_mut() {
-                        r.scroll = r.scroll.saturating_sub(15);
-                    }
-                }
-                KeyCode::PageDown | KeyCode::Char(' ') => {
-                    if let Some(r) = self.reading.as_mut() {
-                        r.scroll = r.scroll.saturating_add(15);
-                    }
-                }
-                KeyCode::Right | KeyCode::Enter | KeyCode::Char('l') => {
-                    if self.reading.is_none() {
-                        self.browse_forward();
-                    }
-                }
+                KeyCode::Right | KeyCode::Enter | KeyCode::Char('l') => self.browse_forward(),
                 KeyCode::Left | KeyCode::Backspace | KeyCode::Char('h') | KeyCode::Esc => {
                     self.browse_back()
                 }
-                KeyCode::Char('m') => self.read_more(),
                 KeyCode::Char('r') => {
-                    let target = match (self.level(), self.selected_entry()) {
-                        (_, Some(e)) if e.kind != Kind::Folder => {
-                            Some((e.address.clone(), e.title.clone()))
-                        }
-                        (Some(l), _) => match &l.listing {
-                            Some(Ok(list)) if list.is_document => {
-                                Some((l.address.clone(), list.title.clone()))
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    if let Some((a, t)) = target {
-                        self.read(a, t);
-                    }
+                    self.summaries.clear();
+                    self.load_folders();
                 }
                 KeyCode::Char('s') => {
                     self.filter = self.browse_folder();
@@ -876,8 +797,36 @@ impl App {
             Tab::Search => self.hits.is_empty() || self.query.is_empty(),
             Tab::Browse | Tab::Import => false,
         };
-        if tab == Tab::Browse && self.levels.is_empty() {
-            self.open_level("/".into());
+        if tab == Tab::Browse && self.folders.is_none() {
+            self.load_folders();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_tree_from_names() {
+        let all: Vec<String> = [
+            "Board",
+            "Drive Test/Groupt docs",
+            "Drive Test/QA skill run",
+            "Contracts",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let top = children(&all, "");
+        assert_eq!(
+            top.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Board", "Contracts", "Drive Test"]
+        );
+        assert!(top[2].has_children);
+        assert!(!top[0].has_children);
+        let inner = children(&all, "Drive Test");
+        assert_eq!(inner.len(), 2);
+        assert_eq!(inner[1].path, "Drive Test/QA skill run");
     }
 }

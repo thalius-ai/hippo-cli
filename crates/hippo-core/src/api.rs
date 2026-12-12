@@ -12,8 +12,7 @@ use url::Url;
 use crate::auth::{self, DeviceCode, Discovery};
 use crate::config::{Settings, USER_AGENT};
 use crate::error::{Error, Result};
-use crate::mcp::{self, CallError};
-use crate::store::{Backend, TokenStore, Tokens, now};
+use crate::store::{Backend, TokenStore, Tokens};
 
 const MAX_ERROR_BODY: usize = 2048;
 const MAX_RATE_LIMIT_WAIT: u64 = 30;
@@ -46,14 +45,6 @@ pub enum AuthSource {
 struct State {
     discovery: Option<Discovery>,
     tokens: Option<Tokens>,
-    mcp: Option<McpState>,
-}
-
-#[derive(Clone)]
-struct McpState {
-    token: String,
-    expires_at: u64,
-    session: Option<crate::mcp::Session>,
 }
 
 pub struct Client {
@@ -114,39 +105,37 @@ impl Client {
     // ---------- sign-in ----------
 
     /// Device sign-in: `on_code` shows the code and opens the browser; then waits for approval.
+    /// Device sign-in for the public API: `on_code` shows the code and opens the browser;
+    /// then waits for approval.
     pub async fn login_device(
         &self,
         on_code: impl FnOnce(&DeviceCode),
     ) -> Result<(Tokens, Backend)> {
         let d = self.discovery().await?;
-        let mut client_id = auth::client_id(&self.http, &d).await?;
-        // Ask for the MCP server too (browsing); fall back to the API alone if refused.
-        let extra: Vec<String> = match auth::protected_resource(&self.http, &self.mcp_url()?).await
-        {
-            Ok(r) => vec![r],
-            Err(_) => vec![],
-        };
-        let first = match auth::start_device(&self.http, &d, &client_id, &extra).await {
-            Err(Error::Auth(_)) if !extra.is_empty() => {
-                auth::start_device(&self.http, &d, &client_id, &[]).await
-            }
-            other => other,
-        };
-        let code = match first {
+        let tokens = self.device_flow(&d, on_code).await?;
+        let backend = self.store.save(&tokens).await?;
+        self.state.lock().await.tokens = Some(tokens.clone());
+        Ok((tokens, backend))
+    }
+
+    async fn device_flow(
+        &self,
+        d: &Discovery,
+        on_code: impl FnOnce(&DeviceCode),
+    ) -> Result<Tokens> {
+        let mut client_id = auth::client_id(&self.http, d).await?;
+        let code = match auth::start_device(&self.http, d, &client_id).await {
             Ok(c) => c,
             Err(Error::Auth(_)) => {
                 // The server may have dropped an old registration: register again once.
                 auth::forget_client(&d.server.issuer)?;
-                client_id = auth::client_id(&self.http, &d).await?;
-                auth::start_device(&self.http, &d, &client_id, &[]).await?
+                client_id = auth::client_id(&self.http, d).await?;
+                auth::start_device(&self.http, d, &client_id).await?
             }
             Err(e) => return Err(e),
         };
         on_code(&code);
-        let tokens = auth::poll_device(&self.http, &d, &client_id, &code).await?;
-        let backend = self.store.save(&tokens).await?;
-        self.state.lock().await.tokens = Some(tokens.clone());
-        Ok((tokens, backend))
+        auth::poll_device(&self.http, d, &client_id, &code).await
     }
 
     /// Revokes the stored sign-in on the server (best effort) and deletes it here.
@@ -225,126 +214,6 @@ impl Client {
         let token = t.access_token.clone();
         self.state.lock().await.tokens = Some(t);
         Ok(token)
-    }
-
-    // ---------- MCP server (browsing) ----------
-
-    fn mcp_url(&self) -> Result<Url> {
-        let mut u = self.settings.api_url.clone();
-        u.set_path("/mcp");
-        u.set_query(None);
-        Ok(u)
-    }
-
-    /// An access token for the MCP server: the same sign-in, issued for the MCP resource.
-    async fn mcp_token(&self, force: bool) -> Result<String> {
-        if !force {
-            if let Some(m) = self.state.lock().await.mcp.as_ref() {
-                if m.expires_at > now() + 60 {
-                    return Ok(m.token.clone());
-                }
-            }
-        }
-        if Self::auth_source() == AuthSource::EnvToken {
-            return Ok(std::env::var("HIPPO_TOKEN").unwrap_or_default());
-        }
-        let mcp_url = self.mcp_url()?;
-        let resource = auth::protected_resource(&self.http, &mcp_url).await?;
-        let d = self.discovery().await?;
-        let fresh = match Self::auth_source() {
-            AuthSource::EnvToken => {
-                return Ok(std::env::var("HIPPO_TOKEN").unwrap_or_default());
-            }
-            AuthSource::ApiClient => {
-                let id = std::env::var("HIPPO_CLIENT_ID").unwrap_or_default();
-                let secret = std::env::var("HIPPO_CLIENT_SECRET").unwrap_or_default();
-                let md = Discovery {
-                    resource: resource.clone(),
-                    server: d.server.clone(),
-                };
-                auth::client_credentials(&self.http, &md, &id, &secret).await?
-            }
-            AuthSource::Login => {
-                // Make sure the stored sign-in is current, then exchange it for the MCP resource.
-                self.access_token(false).await?;
-                let stored = self
-                    .state
-                    .lock()
-                    .await
-                    .tokens
-                    .clone()
-                    .ok_or(Error::NotSignedIn)?;
-                let t = auth::refresh_to(&self.http, &d.server, &stored, &resource).await?;
-                // Refresh tokens rotate: keep the new one with the stored sign-in.
-                if t.refresh_token.is_some() && t.refresh_token != stored.refresh_token {
-                    let mut updated = stored.clone();
-                    updated.refresh_token = t.refresh_token.clone();
-                    self.store.save(&updated).await?;
-                    self.state.lock().await.tokens = Some(updated);
-                }
-                t
-            }
-        };
-        let token = fresh.access_token.clone();
-        let mut st = self.state.lock().await;
-        let session = st.mcp.as_ref().and_then(|m| m.session.clone());
-        st.mcp = Some(McpState {
-            token: token.clone(),
-            expires_at: fresh.expires_at,
-            session,
-        });
-        Ok(token)
-    }
-
-    /// Calls a free reading tool on the MCP server (`open`, `read`, `find`) and returns its text.
-    pub async fn mcp_call(&self, tool: &str, args: Value) -> Result<String> {
-        let url = self.mcp_url()?;
-        let mut force = false;
-        for _ in 0..3 {
-            let token = self.mcp_token(force).await?;
-            let session = self
-                .state
-                .lock()
-                .await
-                .mcp
-                .as_ref()
-                .and_then(|m| m.session.clone());
-            let session = match session {
-                Some(s) => s,
-                None => match mcp::initialize(&self.http, &url, &token).await {
-                    Ok(s) => {
-                        if let Some(m) = self.state.lock().await.mcp.as_mut() {
-                            m.session = Some(s.clone());
-                        }
-                        s
-                    }
-                    Err(CallError::Unauthorized) => {
-                        force = true;
-                        continue;
-                    }
-                    Err(CallError::SessionGone) => continue,
-                    Err(CallError::Other(e)) => return Err(e),
-                },
-            };
-            match mcp::call(&self.http, &url, &token, &session, tool, args.clone()).await {
-                Ok(text) => return Ok(text),
-                Err(CallError::Unauthorized) => {
-                    force = true;
-                    if let Some(m) = self.state.lock().await.mcp.as_mut() {
-                        m.session = None;
-                    }
-                }
-                Err(CallError::SessionGone) => {
-                    if let Some(m) = self.state.lock().await.mcp.as_mut() {
-                        m.session = None;
-                    }
-                }
-                Err(CallError::Other(e)) => return Err(e),
-            }
-        }
-        Err(Error::Auth(
-            "the MCP server did not accept this sign-in; run `hippo login` again".into(),
-        ))
     }
 
     // ---------- requests ----------

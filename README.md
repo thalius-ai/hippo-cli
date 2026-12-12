@@ -37,7 +37,7 @@
 - **Ask** in any language and get a short answer with its sources, written by the AI you choose (Claude, Gemini, OpenAI or a local Ollama).
 - **Search by meaning**, in any language, and get the exact extract with its document, section and page.
 - **Import** files or whole folders, with progress for each file.
-- **Browse** folders, documents and their outlines, and read any section, with the arrow keys.
+- **Browse** your folders with the arrow keys and read the summary Hippocampus keeps for each, with the questions it can answer.
 - **Automate**: `--json` output, stable exit codes and API-client sign-in for CI jobs.
 
 ---
@@ -286,7 +286,7 @@ Chat, search, browse and import in one screen. Press **1** to **4** (or F1 to F4
     <td width="50%"><img src="docs/images/cli-import.png" alt="Import view: files and target folder, with progress for three files"></td>
   </tr>
   <tr>
-    <td align="center"><b>3 Browse</b>: folders, documents and their outlines</td>
+    <td align="center"><b>3 Browse</b>: folders and their summaries</td>
     <td align="center"><b>4 Import</b>: pick files on your computer</td>
   </tr>
 </table>
@@ -295,7 +295,7 @@ Chat, search, browse and import in one screen. Press **1** to **4** (or F1 to F4
 | --- | --- |
 | **1 Chat** | Type a question and press Enter. Answers stream in with their sources; follow-up questions keep the conversation. Ctrl+N starts a new chat. |
 | **2 Search** | Type and press Enter; ↑ ↓ move through the extracts. `/` starts a new search with an empty field. |
-| **3 Browse** | ↑ ↓ move, → opens a folder, a document's outline or a section's text, ← goes back one level. `r` reads the whole document. `c`, `s` and `i` chat about, search or import into the folder you are in. |
+| **3 Browse** | ↑ ↓ move, → opens a folder, ← goes back one level. The right side shows the folder's summary and the questions it answers. `c`, `s` and `i` chat about, search or import into the highlighted folder. |
 | **4 Import** | Your computer's folders: ↑ ↓ move, → into a folder, ← back up, Space marks a file or folder, `a` marks every file here, Enter imports. `f` types the Hippocampus folder to import into. |
 
 Everywhere: Esc stops typing, `q` or Ctrl+C quits.
