@@ -18,13 +18,15 @@ pub enum Provider {
     Gemini,
     Openai,
     Ollama,
+    Vertex,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 4] = [
+    pub const ALL: [Provider; 5] = [
         Provider::Anthropic,
         Provider::Gemini,
         Provider::Openai,
+        Provider::Vertex,
         Provider::Ollama,
     ];
 
@@ -34,6 +36,7 @@ impl Provider {
             Provider::Gemini => "gemini",
             Provider::Openai => "openai",
             Provider::Ollama => "ollama",
+            Provider::Vertex => "vertex",
         }
     }
 
@@ -43,6 +46,7 @@ impl Provider {
             Provider::Gemini => "Google Gemini",
             Provider::Openai => "OpenAI",
             Provider::Ollama => "Ollama (local)",
+            Provider::Vertex => "Google Cloud Vertex AI",
         }
     }
 
@@ -52,6 +56,9 @@ impl Provider {
             "gemini" | "google" => Some(Provider::Gemini),
             "openai" | "chatgpt" | "gpt" => Some(Provider::Openai),
             "ollama" | "local" => Some(Provider::Ollama),
+            "vertex" | "vertexai" | "vertex-ai" | "gcloud" | "google-cloud" => {
+                Some(Provider::Vertex)
+            }
             _ => None,
         }
     }
@@ -62,6 +69,7 @@ impl Provider {
             Provider::Gemini => "gemini-flash-latest",
             Provider::Openai => "gpt-5.4-mini",
             Provider::Ollama => "",
+            Provider::Vertex => "claude-opus-5-5",
         }
     }
 
@@ -71,12 +79,13 @@ impl Provider {
             Provider::Anthropic => &["ANTHROPIC_API_KEY"],
             Provider::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
             Provider::Openai => &["OPENAI_API_KEY"],
-            Provider::Ollama => &[],
+            Provider::Ollama | Provider::Vertex => &[],
         }
     }
 
+    /// Vertex AI signs in with gcloud and Ollama runs locally: neither takes a pasted key.
     pub fn needs_key(self) -> bool {
-        self != Provider::Ollama
+        !matches!(self, Provider::Ollama | Provider::Vertex)
     }
 }
 
@@ -88,6 +97,20 @@ pub struct AiChoice {
     pub model: Option<String>,
     #[serde(default)]
     pub ollama_url: Option<String>,
+    #[serde(default)]
+    pub vertex_project: Option<String>,
+    #[serde(default)]
+    pub vertex_region: Option<String>,
+}
+
+/// What a provider needs besides its model: a key, the Ollama address, or the
+/// Google Cloud project and region for Vertex AI.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub key: Option<String>,
+    pub ollama_url: String,
+    pub vertex_project: String,
+    pub vertex_region: String,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +120,8 @@ pub struct AiConfig {
     key: Option<String>,
     pub key_source: &'static str,
     pub ollama_url: String,
+    pub vertex_project: String,
+    pub vertex_region: String,
 }
 
 impl AiConfig {
@@ -108,7 +133,7 @@ impl AiConfig {
             Some(Some(p)) => p,
             Some(None) => {
                 return Err(Error::InvalidInput(
-                    "HIPPO_AI_PROVIDER must be anthropic, gemini, openai or ollama.".into(),
+                    "HIPPO_AI_PROVIDER must be anthropic, gemini, openai, vertex or ollama.".into(),
                 ));
             }
             None => match saved.provider {
@@ -118,7 +143,7 @@ impl AiConfig {
                     .find(|p| p.key_env().iter().any(|v| std::env::var(v).is_ok_and(|k| !k.is_empty())))
                     .ok_or_else(|| {
                         Error::InvalidInput(
-                            "Chat needs an AI to write answers. Run `hippo setup` to choose Anthropic, Gemini, OpenAI or Ollama.".into(),
+                            "Chat needs an AI to write answers. Run `hippo setup` to choose Anthropic, Gemini, OpenAI, Vertex AI or Ollama.".into(),
                         )
                     })?,
             },
@@ -144,8 +169,27 @@ impl AiConfig {
             })
             .or(saved.ollama_url)
             .unwrap_or_else(|| "http://127.0.0.1:11434".into());
+        let vertex_project = std::env::var("GOOGLE_CLOUD_PROJECT")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .or(saved.vertex_project.clone())
+            .unwrap_or_default();
+        let vertex_region = std::env::var("GOOGLE_CLOUD_LOCATION")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .or(saved.vertex_region.clone())
+            .unwrap_or_else(|| "global".into());
+        if provider == Provider::Vertex && vertex_project.is_empty() {
+            return Err(Error::InvalidInput(
+                "Vertex AI needs a Google Cloud project. Run `hippo setup`, or set GOOGLE_CLOUD_PROJECT.".into(),
+            ));
+        }
         let mut key = None;
-        let mut key_source = "none needed";
+        let mut key_source = if provider == Provider::Vertex {
+            "gcloud sign-in"
+        } else {
+            "none needed"
+        };
         if provider.needs_key() {
             if let Some(k) = provider
                 .key_env()
@@ -171,6 +215,8 @@ impl AiConfig {
             key,
             key_source,
             ollama_url,
+            vertex_project,
+            vertex_region,
         })
     }
 }
@@ -182,6 +228,7 @@ pub fn key_page(provider: Provider) -> &'static str {
         Provider::Gemini => "https://aistudio.google.com/apikey",
         Provider::Openai => "https://platform.openai.com/api-keys",
         Provider::Ollama => "https://ollama.com/download",
+        Provider::Vertex => "https://console.cloud.google.com/vertex-ai",
     }
 }
 
@@ -195,16 +242,14 @@ pub fn env_key(provider: Provider) -> Option<String> {
 
 /// The models this key can use (also checks the key; listing models costs nothing).
 /// The provider's default model comes first when it is in the list.
-pub async fn list_models(
-    provider: Provider,
-    key: Option<&str>,
-    ollama_url: &str,
-) -> Result<Vec<String>> {
+pub async fn list_models(provider: Provider, set: &Settings) -> Result<Vec<String>> {
     let http = llm_http()?;
-    let key = key.unwrap_or_default();
+    let key = set.key.as_deref().unwrap_or_default();
+    let ollama_url = set.ollama_url.as_str();
     let who = provider.label();
     let mut models: Vec<String> = match provider {
         Provider::Ollama => return ollama_models(ollama_url).await,
+        Provider::Vertex => return vertex_models(&http, set).await,
         Provider::Anthropic => {
             let res = http
                 .get(format!(
@@ -306,20 +351,17 @@ fn ids(v: &Value, list: &str, field: &str) -> Vec<String> {
 
 /// Saves the choice: the key (if given) in the Keychain or a private file, provider and
 /// model in the settings. Returns the configuration ready to use.
-pub async fn save_choice(
-    provider: Provider,
-    model: &str,
-    key: Option<&str>,
-    ollama_url: Option<&str>,
-) -> Result<AiConfig> {
-    if let Some(k) = key.filter(|k| !k.is_empty()) {
+pub async fn save_choice(provider: Provider, model: &str, set: &Settings) -> Result<AiConfig> {
+    if let Some(k) = set.key.as_deref().filter(|k| !k.is_empty()) {
         key_store(provider).save_raw(k.trim()).await?;
     }
     let mut cfg = ConfigFile::load()?;
     cfg.ai = Some(AiChoice {
         provider: Some(provider),
         model: Some(model.to_string()),
-        ollama_url: ollama_url.map(String::from),
+        ollama_url: (provider == Provider::Ollama).then(|| set.ollama_url.clone()),
+        vertex_project: (provider == Provider::Vertex).then(|| set.vertex_project.clone()),
+        vertex_region: (provider == Provider::Vertex).then(|| set.vertex_region.clone()),
     });
     cfg.save()?;
     AiConfig::load().await
@@ -382,6 +424,7 @@ pub async fn answer(
         Provider::Openai => openai(&http, cfg, turns, &mut push).await?,
         Provider::Gemini => gemini(&http, cfg, turns, &mut push).await?,
         Provider::Ollama => ollama(&http, cfg, turns, &mut push).await?,
+        Provider::Vertex => vertex(&http, cfg, turns, &mut push).await?,
     }
     Ok(full)
 }
@@ -471,6 +514,11 @@ async fn anthropic(
     if !res.status().is_success() {
         return Err(provider_error(res, "Anthropic").await);
     }
+    anthropic_stream(res, push).await
+}
+
+/// Reads a Claude Messages stream (the Claude API and Vertex AI send the same events).
+async fn anthropic_stream(res: reqwest::Response, push: &mut impl FnMut(&str)) -> Result<()> {
     let mut refused = false;
     lines(res, |line| {
         let Some(data) = line.strip_prefix("data:") else {
@@ -560,12 +608,7 @@ async fn openai(
     .await
 }
 
-async fn gemini(
-    http: &reqwest::Client,
-    cfg: &AiConfig,
-    turns: &[Turn],
-    push: &mut impl FnMut(&str),
-) -> Result<()> {
+fn gemini_body(turns: &[Turn]) -> Value {
     let contents: Vec<Value> = turns
         .iter()
         .map(|t| {
@@ -577,15 +620,31 @@ async fn gemini(
             json!({"role": role, "parts": [{"text": t.text}]})
         })
         .collect();
-    let model = cfg.model.trim_start_matches("models/");
-    if !model
+    json!({
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": contents,
+    })
+}
+
+fn check_model_name(model: &str) -> Result<()> {
+    if model
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+        .all(|c| c.is_ascii_alphanumeric() || "-._@".contains(c))
     {
-        return Err(Error::InvalidInput(format!(
-            "Not a Gemini model name: {model}"
-        )));
+        Ok(())
+    } else {
+        Err(Error::InvalidInput(format!("Not a model name: {model}")))
     }
+}
+
+async fn gemini(
+    http: &reqwest::Client,
+    cfg: &AiConfig,
+    turns: &[Turn],
+    push: &mut impl FnMut(&str),
+) -> Result<()> {
+    let model = cfg.model.trim_start_matches("models/");
+    check_model_name(model)?;
     let url = format!(
         "{}/v1beta/models/{model}:streamGenerateContent?alt=sse",
         base("https://generativelanguage.googleapis.com")
@@ -593,15 +652,17 @@ async fn gemini(
     let res = http
         .post(url)
         .header("x-goog-api-key", cfg.key.as_deref().unwrap_or_default())
-        .json(&json!({
-            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": contents,
-        }))
+        .json(&gemini_body(turns))
         .send()
         .await?;
     if !res.status().is_success() {
         return Err(provider_error(res, "Gemini").await);
     }
+    gemini_stream(res, push).await
+}
+
+/// Reads a Gemini stream (the Gemini API and Vertex AI send the same events).
+async fn gemini_stream(res: reqwest::Response, push: &mut impl FnMut(&str)) -> Result<()> {
     lines(res, |line| {
         let Some(data) = line.strip_prefix("data:") else {
             return Ok(true);
@@ -621,6 +682,195 @@ async fn gemini(
         Ok(true)
     })
     .await
+}
+
+// ---------- Google Cloud Vertex AI ----------
+
+/// Claude models Vertex AI serves (each must be enabled in the project's Model Garden).
+const VERTEX_CLAUDE: [&str; 3] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+
+fn run_gcloud(args: &[&str]) -> std::result::Result<String, String> {
+    let out = std::process::Command::new("gcloud")
+        .args(args)
+        .output()
+        .map_err(|_| "the gcloud command is not installed".to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() && !text.is_empty() {
+        Ok(text)
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .next()
+            .unwrap_or("gcloud failed")
+            .to_string())
+    }
+}
+
+/// An access token from the Google Cloud sign-in on this computer: application default
+/// credentials first (`gcloud auth application-default login`, or a service account set
+/// with GOOGLE_APPLICATION_CREDENTIALS), then the gcloud user sign-in.
+pub async fn gcloud_token() -> Result<String> {
+    if let Ok(t) = std::env::var("GOOGLE_OAUTH_ACCESS_TOKEN") {
+        if !t.is_empty() {
+            return Ok(t);
+        }
+    }
+    tokio::task::spawn_blocking(|| {
+        run_gcloud(&["auth", "application-default", "print-access-token"])
+            .or_else(|_| run_gcloud(&["auth", "print-access-token"]))
+    })
+    .await
+    .map_err(|e| Error::Auth(e.to_string()))?
+    .map_err(|e| {
+        Error::InvalidInput(format!(
+            "Vertex AI uses your Google Cloud sign-in, and there is none ({e}). Install the gcloud CLI and run `gcloud auth application-default login`."
+        ))
+    })
+}
+
+/// The project gcloud is set to, to suggest during setup.
+pub async fn gcloud_project() -> Option<String> {
+    if let Ok(p) = std::env::var("GOOGLE_CLOUD_PROJECT") {
+        if !p.is_empty() {
+            return Some(p);
+        }
+    }
+    tokio::task::spawn_blocking(|| run_gcloud(&["config", "get-value", "project"]).ok())
+        .await
+        .ok()
+        .flatten()
+        .filter(|p| p != "(unset)")
+}
+
+fn vertex_host(region: &str) -> String {
+    if region == "global" {
+        base("https://aiplatform.googleapis.com")
+    } else {
+        base(&format!("https://{region}-aiplatform.googleapis.com"))
+    }
+}
+
+fn check_gcloud_name(what: &str, v: &str) -> Result<()> {
+    if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        Ok(())
+    } else {
+        Err(Error::InvalidInput(format!(
+            "Not a Google Cloud {what}: {v}"
+        )))
+    }
+}
+
+/// Claude models first, then the Gemini models Google publishes on Vertex AI.
+async fn vertex_models(http: &reqwest::Client, set: &Settings) -> Result<Vec<String>> {
+    check_gcloud_name("project", &set.vertex_project)?;
+    check_gcloud_name("region", &set.vertex_region)?;
+    let token = gcloud_token().await?;
+    let mut models: Vec<String> = VERTEX_CLAUDE.iter().map(|m| m.to_string()).collect();
+    let res = http
+        .get(format!(
+            "{}/v1beta1/publishers/google/models?pageSize=200",
+            vertex_host(&set.vertex_region)
+        ))
+        .bearer_auth(&token)
+        .header("x-goog-user-project", &set.vertex_project)
+        .send()
+        .await?;
+    if res.status().as_u16() == 401 {
+        return Err(Error::InvalidInput(
+            "Google Cloud did not accept the sign-in. Run `gcloud auth application-default login`."
+                .into(),
+        ));
+    }
+    if res.status().is_success() {
+        let v: Value = res.json().await.unwrap_or(Value::Null);
+        let mut gemini: Vec<String> = ids(&v, "/publisherModels", "name")
+            .into_iter()
+            .filter_map(|n| n.rsplit('/').next().map(String::from))
+            .filter(|n| {
+                n.starts_with("gemini")
+                    && !["embedding", "image", "tts", "live", "audio"]
+                        .iter()
+                        .any(|w| n.contains(w))
+            })
+            .collect();
+        gemini.sort();
+        gemini.reverse();
+        models.extend(gemini);
+    }
+    Ok(models)
+}
+
+async fn vertex(
+    http: &reqwest::Client,
+    cfg: &AiConfig,
+    turns: &[Turn],
+    push: &mut impl FnMut(&str),
+) -> Result<()> {
+    check_gcloud_name("project", &cfg.vertex_project)?;
+    check_gcloud_name("region", &cfg.vertex_region)?;
+    check_model_name(&cfg.model)?;
+    let token = gcloud_token().await?;
+    let root = format!(
+        "{}/v1/projects/{}/locations/{}/publishers",
+        vertex_host(&cfg.vertex_region),
+        cfg.vertex_project,
+        cfg.vertex_region
+    );
+    let claude = cfg.model.starts_with("claude");
+    let rb = if claude {
+        let messages: Vec<Value> = turns
+            .iter()
+            .map(|t| json!({"role": t.role, "content": t.text}))
+            .collect();
+        http.post(format!(
+            "{root}/anthropic/models/{}:streamRawPredict",
+            cfg.model
+        ))
+        .json(&json!({
+            "anthropic_version": "vertex-2023-10-16",
+            "max_tokens": 16000,
+            "stream": true,
+            "system": SYSTEM_PROMPT,
+            "messages": messages,
+        }))
+    } else {
+        http.post(format!(
+            "{root}/google/models/{}:streamGenerateContent?alt=sse",
+            cfg.model
+        ))
+        .json(&gemini_body(turns))
+    };
+    let res = rb.bearer_auth(&token).send().await?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap_or_default();
+        let msg = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .unwrap_or_else(|| body.chars().take(200).collect());
+        let hint = match status {
+            401 => " Run `gcloud auth application-default login`.",
+            403 => " Check that the Vertex AI API is on in this project and that you may use it.",
+            404 if claude => {
+                " Enable this Claude model in the project's Model Garden, or pick another region."
+            }
+            404 => " Check the model name and the region.",
+            _ => "",
+        };
+        return Err(Error::Api {
+            status,
+            message: format!("Vertex AI: {msg}{hint}"),
+        });
+    }
+    if claude {
+        anthropic_stream(res, push).await
+    } else {
+        gemini_stream(res, push).await
+    }
 }
 
 async fn ollama(
@@ -734,7 +984,22 @@ mod tests {
         assert_eq!(Provider::parse("gemini"), Some(Provider::Gemini));
         assert_eq!(Provider::parse("OpenAI"), Some(Provider::Openai));
         assert_eq!(Provider::parse("ollama"), Some(Provider::Ollama));
+        assert_eq!(Provider::parse("gcloud"), Some(Provider::Vertex));
+        assert!(!Provider::Vertex.needs_key());
         assert_eq!(Provider::parse("x"), None);
+    }
+
+    #[test]
+    fn vertex_hosts_and_names() {
+        assert_eq!(vertex_host("global"), "https://aiplatform.googleapis.com");
+        assert_eq!(
+            vertex_host("europe-west1"),
+            "https://europe-west1-aiplatform.googleapis.com"
+        );
+        assert!(check_gcloud_name("project", "acme-ai").is_ok());
+        assert!(check_gcloud_name("project", "../x").is_err());
+        assert!(check_model_name("claude-opus-5-5").is_ok());
+        assert!(check_model_name("a/b").is_err());
     }
 
     #[test]

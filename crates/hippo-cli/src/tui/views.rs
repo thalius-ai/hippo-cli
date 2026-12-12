@@ -125,6 +125,12 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
             ("F1-F4", "views"),
             ("Ctrl+C", "quit"),
         ],
+        Some(Setup::Vertex { .. }) => &[
+            ("Tab", "next field"),
+            ("Enter", "check"),
+            ("Esc", "back"),
+            ("Ctrl+C", "quit"),
+        ],
         Some(Setup::Key { .. }) => &[
             ("Cmd+V / paste", "key"),
             ("Enter", "check"),
@@ -274,6 +280,9 @@ fn setup(f: &mut Frame, area: Rect, app: &App, step: &Setup) {
                     Provider::Gemini => "Google · needs a Gemini API key",
                     Provider::Openai => "ChatGPT models · needs an OpenAI API key",
                     Provider::Ollama => "runs on your computer · no key, nothing leaves it",
+                    Provider::Vertex => {
+                        "Claude or Gemini in your Google Cloud project · uses your gcloud sign-in"
+                    }
                 };
                 let found = if ai::env_key(*p).is_some() {
                     "  · key found on this computer"
@@ -353,14 +362,59 @@ fn setup(f: &mut Frame, area: Rect, app: &App, step: &Setup) {
                 dim(),
             )));
         }
+        Setup::Vertex {
+            project,
+            region,
+            field,
+            error,
+        } => {
+            title = "Google Cloud Vertex AI".into();
+            lines.push(Line::raw(
+                "Answers come from Claude or Gemini in your Google Cloud project.",
+            ));
+            lines.push(Line::from(Span::styled(
+                "Sign-in comes from gcloud: run `gcloud auth application-default login` once if you have not.",
+                dim(),
+            )));
+            lines.push(Line::raw(""));
+            for (i, (label, value)) in [("Project", project), ("Region ", region)]
+                .into_iter()
+                .enumerate()
+            {
+                let active = i == *field;
+                let mut spans = vec![
+                    Span::styled(format!("{label}  "), dim()),
+                    Span::styled("› ", accent()),
+                    Span::raw(value.clone()),
+                ];
+                if active {
+                    spans.push(Span::styled(
+                        " ",
+                        Style::new().add_modifier(Modifier::REVERSED),
+                    ));
+                }
+                lines.push(Line::from(spans));
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
+                "Region: global, or one like europe-west1 or us-east5. Claude models must be enabled in the project's Model Garden.",
+                dim(),
+            )));
+            if let Some(e) = error {
+                lines.push(Line::raw(""));
+                for l in wrap(e, area.width.saturating_sub(4) as usize) {
+                    lines.push(Line::from(Span::styled(l, Style::new().fg(Color::Red))));
+                }
+            }
+        }
         Setup::Checking { provider, .. } => {
             title = provider.label().to_string();
             lines.push(Line::from(vec![
                 Span::styled(spin(app), accent()),
-                Span::raw(if provider.needs_key() {
-                    " Checking the key and listing models…"
-                } else {
-                    " Asking Ollama for its models…"
+                Span::raw(match provider {
+                    Provider::Vertex => " Checking the Google Cloud sign-in and listing models…",
+                    Provider::Ollama => " Asking Ollama for its models…",
+                    _ => " Checking the key and listing models…",
                 }),
             ]));
         }

@@ -41,6 +41,7 @@ pub enum Msg {
     ImportStage(usize, Stage),
     SetupModels(Result<Vec<String>, String>),
     SetupSaved(Result<AiConfig, String>),
+    SetupProject(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,13 +77,20 @@ pub enum Setup {
         input: String,
         error: Option<String>,
     },
+    /// Vertex AI: the Google Cloud project and region (field 0 or 1 is being typed).
+    Vertex {
+        project: String,
+        region: String,
+        field: usize,
+        error: Option<String>,
+    },
     Checking {
         provider: Provider,
-        key: Option<String>,
+        set: ai::Settings,
     },
     Model {
         provider: Provider,
-        key: Option<String>,
+        set: ai::Settings,
         models: Vec<String>,
         sel: usize,
     },
@@ -314,25 +322,46 @@ impl App {
                 self.summaries.insert(name, r);
             }
             Msg::SetupModels(r) => {
-                if let Some(Setup::Checking { provider, key }) = self.setup.take() {
+                if let Some(Setup::Checking { provider, set }) = self.setup.take() {
+                    let mut back = |error: String, set: ai::Settings| match provider {
+                        Provider::Vertex => Setup::Vertex {
+                            project: set.vertex_project,
+                            region: set.vertex_region,
+                            field: 0,
+                            error: Some(error),
+                        },
+                        p if p.needs_key() => Setup::Key {
+                            provider,
+                            input: set.key.unwrap_or_default(),
+                            error: Some(error),
+                        },
+                        _ => {
+                            self.status = Some((error, true));
+                            Setup::Provider {
+                                sel: Provider::ALL
+                                    .iter()
+                                    .position(|x| *x == provider)
+                                    .unwrap_or(0),
+                            }
+                        }
+                    };
                     self.setup = Some(match r {
                         Ok(models) if !models.is_empty() => Setup::Model {
                             provider,
-                            key,
+                            set,
                             models,
                             sel: 0,
                         },
-                        Ok(_) => Setup::Key {
-                            provider,
-                            input: String::new(),
-                            error: Some("No models found for this key.".into()),
-                        },
-                        Err(e) => Setup::Key {
-                            provider,
-                            input: key.unwrap_or_default(),
-                            error: Some(e),
-                        },
+                        Ok(_) => back("No models found.".into(), set),
+                        Err(e) => back(e, set),
                     });
+                }
+            }
+            Msg::SetupProject(p) => {
+                if let Some(Setup::Vertex { project, .. }) = self.setup.as_mut() {
+                    if project.is_empty() {
+                        *project = p.unwrap_or_default();
+                    }
                 }
             }
             Msg::SetupSaved(r) => match r {
@@ -451,29 +480,33 @@ impl App {
 
     // ---------- AI setup (inside Chat) ----------
 
-    fn ollama_url() -> String {
-        std::env::var("OLLAMA_HOST")
-            .ok()
-            .map(|h| {
-                if h.starts_with("http") {
-                    h
-                } else {
-                    format!("http://{h}")
-                }
-            })
-            .unwrap_or_else(|| "http://127.0.0.1:11434".into())
+    fn base_settings() -> ai::Settings {
+        ai::Settings {
+            ollama_url: std::env::var("OLLAMA_HOST")
+                .ok()
+                .map(|h| {
+                    if h.starts_with("http") {
+                        h
+                    } else {
+                        format!("http://{h}")
+                    }
+                })
+                .unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+            vertex_region: "global".into(),
+            ..Default::default()
+        }
     }
 
-    fn check_key(&mut self, provider: Provider, key: Option<String>) {
-        self.setup = Some(Setup::Checking {
-            provider,
-            key: key.clone(),
-        });
-        let probe = key.or_else(|| ai::env_key(provider));
-        let url = Self::ollama_url();
+    /// Checks the key (or sign-in) by listing the models; `set.key` holds only a typed key.
+    fn check(&mut self, provider: Provider, set: ai::Settings) {
+        let mut probe = set.clone();
+        if probe.key.is_none() {
+            probe.key = ai::env_key(provider);
+        }
+        self.setup = Some(Setup::Checking { provider, set });
         self.spawn(async move {
             Msg::SetupModels(
-                ai::list_models(provider, probe.as_deref(), &url)
+                ai::list_models(provider, &probe)
                     .await
                     .map_err(|e| e.to_string()),
             )
@@ -486,30 +519,42 @@ impl App {
             return;
         };
         self.status = None;
+        let n = Provider::ALL.len();
         self.setup = Some(match step {
             Setup::Provider { sel } => match k.code {
                 KeyCode::Up | KeyCode::Char('k') => Setup::Provider {
                     sel: sel.saturating_sub(1),
                 },
                 KeyCode::Down | KeyCode::Char('j') => Setup::Provider {
-                    sel: (sel + 1).min(Provider::ALL.len() - 1),
+                    sel: (sel + 1).min(n - 1),
                 },
-                KeyCode::Char(c @ '1'..='4') => Setup::Provider {
-                    sel: c as usize - '1' as usize,
-                },
-                KeyCode::Enter | KeyCode::Right => {
-                    let provider = Provider::ALL[sel];
-                    if provider.needs_key() {
-                        Setup::Key {
-                            provider,
-                            input: String::new(),
-                            error: None,
-                        }
-                    } else {
-                        self.check_key(provider, None);
-                        return;
+                KeyCode::Char(c)
+                    if c.is_ascii_digit() && (1..=n).contains(&(c as usize - '0' as usize)) =>
+                {
+                    Setup::Provider {
+                        sel: c as usize - '1' as usize,
                     }
                 }
+                KeyCode::Enter | KeyCode::Right => match Provider::ALL[sel] {
+                    Provider::Vertex => {
+                        self.spawn(async { Msg::SetupProject(ai::gcloud_project().await) });
+                        Setup::Vertex {
+                            project: String::new(),
+                            region: "global".into(),
+                            field: 0,
+                            error: None,
+                        }
+                    }
+                    p if p.needs_key() => Setup::Key {
+                        provider: p,
+                        input: String::new(),
+                        error: None,
+                    },
+                    p => {
+                        self.check(p, Self::base_settings());
+                        return;
+                    }
+                },
                 KeyCode::Esc if can_cancel => return,
                 _ => Setup::Provider { sel },
             },
@@ -526,17 +571,19 @@ impl App {
                             error: Some("Paste the key first.".into()),
                         }
                     } else {
-                        let key = (!input.trim().is_empty()).then(|| input.trim().to_string());
-                        self.check_key(provider, key);
+                        let mut set = Self::base_settings();
+                        set.key = (!input.trim().is_empty()).then(|| input.trim().to_string());
+                        self.check(provider, set);
                         return;
                     }
                 }
                 KeyCode::Esc | KeyCode::Left if input.is_empty() || k.code == KeyCode::Esc => {
-                    let sel = Provider::ALL
-                        .iter()
-                        .position(|p| *p == provider)
-                        .unwrap_or(0);
-                    Setup::Provider { sel }
+                    Setup::Provider {
+                        sel: Provider::ALL
+                            .iter()
+                            .position(|p| *p == provider)
+                            .unwrap_or(0),
+                    }
                 }
                 KeyCode::Backspace => {
                     input.pop();
@@ -566,56 +613,137 @@ impl App {
                     error,
                 },
             },
-            Setup::Checking { provider, key } => Setup::Checking { provider, key },
+            Setup::Vertex {
+                mut project,
+                mut region,
+                field,
+                error,
+            } => {
+                let text = if field == 0 {
+                    &mut project
+                } else {
+                    &mut region
+                };
+                match k.code {
+                    KeyCode::Tab | KeyCode::Down | KeyCode::Up => Setup::Vertex {
+                        project,
+                        region,
+                        field: 1 - field,
+                        error,
+                    },
+                    KeyCode::Enter if field == 0 => Setup::Vertex {
+                        project,
+                        region,
+                        field: 1,
+                        error: None,
+                    },
+                    KeyCode::Enter => {
+                        if project.trim().is_empty() {
+                            Setup::Vertex {
+                                project,
+                                region,
+                                field: 0,
+                                error: Some("Type the project id.".into()),
+                            }
+                        } else {
+                            let mut set = Self::base_settings();
+                            set.vertex_project = project.trim().to_string();
+                            set.vertex_region = if region.trim().is_empty() {
+                                "global".into()
+                            } else {
+                                region.trim().to_string()
+                            };
+                            self.check(Provider::Vertex, set);
+                            return;
+                        }
+                    }
+                    KeyCode::Esc => Setup::Provider {
+                        sel: Provider::ALL
+                            .iter()
+                            .position(|p| *p == Provider::Vertex)
+                            .unwrap_or(0),
+                    },
+                    KeyCode::Backspace => {
+                        text.pop();
+                        Setup::Vertex {
+                            project,
+                            region,
+                            field,
+                            error: None,
+                        }
+                    }
+                    KeyCode::Char(c) => {
+                        text.push(c);
+                        Setup::Vertex {
+                            project,
+                            region,
+                            field,
+                            error: None,
+                        }
+                    }
+                    _ => Setup::Vertex {
+                        project,
+                        region,
+                        field,
+                        error,
+                    },
+                }
+            }
+            Setup::Checking { provider, set } => Setup::Checking { provider, set },
             Setup::Model {
                 provider,
-                key,
+                set,
                 models,
                 sel,
             } => match k.code {
                 KeyCode::Up | KeyCode::Char('k') => Setup::Model {
                     provider,
-                    key,
+                    set,
                     models,
                     sel: sel.saturating_sub(1),
                 },
                 KeyCode::Down | KeyCode::Char('j') => {
-                    let n = models.len();
+                    let last = models.len().saturating_sub(1);
                     Setup::Model {
                         provider,
-                        key,
+                        set,
                         models,
-                        sel: (sel + 1).min(n.saturating_sub(1)),
+                        sel: (sel + 1).min(last),
                     }
                 }
                 KeyCode::Enter | KeyCode::Right => {
                     let model = models[sel].clone();
-                    let url = (provider == Provider::Ollama).then(Self::ollama_url);
                     self.spawn(async move {
                         Msg::SetupSaved(
-                            ai::save_choice(provider, &model, key.as_deref(), url.as_deref())
+                            ai::save_choice(provider, &model, &set)
                                 .await
                                 .map_err(|e| e.to_string()),
                         )
                     });
                     Setup::Saving
                 }
-                KeyCode::Esc | KeyCode::Left => {
-                    if provider.needs_key() {
-                        Setup::Key {
-                            provider,
-                            input: key.unwrap_or_default(),
-                            error: None,
-                        }
-                    } else {
-                        Setup::Provider {
-                            sel: Provider::ALL.len() - 1,
-                        }
-                    }
-                }
+                KeyCode::Esc | KeyCode::Left => match provider {
+                    Provider::Vertex => Setup::Vertex {
+                        project: set.vertex_project,
+                        region: set.vertex_region,
+                        field: 0,
+                        error: None,
+                    },
+                    p if p.needs_key() => Setup::Key {
+                        provider,
+                        input: set.key.unwrap_or_default(),
+                        error: None,
+                    },
+                    _ => Setup::Provider {
+                        sel: Provider::ALL
+                            .iter()
+                            .position(|x| *x == provider)
+                            .unwrap_or(0),
+                    },
+                },
                 _ => Setup::Model {
                     provider,
-                    key,
+                    set,
                     models,
                     sel,
                 },

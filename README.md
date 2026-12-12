@@ -34,7 +34,7 @@
 
 **hippo** is the command-line client for [Hippocampus](https://www.thalius.ai), your team's shared memory of documents. It signs in as you and sees exactly what you see in the web app.
 
-- **Ask** in any language and get a short answer with its sources, written by the AI you choose (Claude, Gemini, OpenAI or a local Ollama).
+- **Ask** in any language and get a short answer with its sources, written by the AI you choose (Claude, Gemini, OpenAI, Vertex AI in your Google Cloud, or a local Ollama).
 - **Search by meaning**, in any language, and get the exact extract with its document, section and page.
 - **Import** files or whole folders, with progress for each file.
 - **Browse** your folders with the arrow keys and read the summary Hippocampus keeps for each, with the questions it can answer.
@@ -199,7 +199,7 @@ Hippocampus finds the matching extracts (one search), and an AI you choose write
 The answer comes from your own AI account. Choose it once: open `hippo cli` and Chat asks for it (pick the provider, paste the key, pick the model), or run:
 
 ```sh
-hippo setup             # pick Anthropic, Gemini, OpenAI or Ollama, paste the key, pick the model
+hippo setup             # pick Anthropic, Gemini, OpenAI, Vertex AI or Ollama, then the key (or project), then the model
 hippo setup --status    # which AI and model are in use
 hippo setup --forget    # remove saved keys
 ```
@@ -211,9 +211,10 @@ The key is checked right away by listing the models it can use, which costs noth
 | Anthropic Claude | `ANTHROPIC_API_KEY` or `hippo setup` | `claude-opus-5-5` |
 | Google Gemini (key from Google AI Studio, or a Google Cloud API key with the Gemini API on) | `GEMINI_API_KEY` or `hippo setup` | `gemini-flash-latest` |
 | OpenAI | `OPENAI_API_KEY` or `hippo setup` | `gpt-5.4-mini` |
+| Google Cloud Vertex AI: Claude or Gemini in your Google Cloud project | none: uses your `gcloud` sign-in (`gcloud auth application-default login`, or a service account) | `claude-opus-5-5` |
 | Ollama, on your computer | none | the first model you pulled |
 
-`hippo setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Ollama they stay on your computer.
+`hippo setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Vertex AI they stay in your Google Cloud project, and with Ollama on your computer. For Claude on Vertex AI, enable the model in the project's Model Garden first.
 
 ### Search
 
@@ -371,6 +372,7 @@ A GitHub Actions job that keeps a repository's docs in Hippocampus:
 | `HIPPO_AI_PROVIDER`, `HIPPO_AI_MODEL` | The AI and model for answers, instead of `hippo setup` |
 | `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | That provider's key |
 | `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
+| `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` | Project and region for Vertex AI (default region `global`) |
 | `HIPPO_AI_BASE_URL` | Send AI requests through a company gateway or proxy |
 | `HTTPS_PROXY`, `NO_PROXY` | Reach Hippocampus through a proxy |
 | `NO_COLOR` | No colours |
