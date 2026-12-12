@@ -8,11 +8,11 @@ The owner's checklist: what to set up once so a release reaches every channel, a
 | :---: | --- | --- | --- | --- |
 | 1 | Mailbox `support@thalius.ai` | Mail provider | Contact in README and `.deb` packages | ☐ |
 | 2 | Repository `thalius-ai/hippo-cli`, public, Actions on | GitHub | Everything | ☑ |
-| 3 | Private vulnerability reporting on | GitHub → hippo-cli → Settings → Security | README "Privacy and security" link | ☐ |
-| 4 | Repository `thalius-ai/homebrew-tap` + deploy key with write access, private key in secret `HOMEBREW_TAP_SSH_KEY` | GitHub | `brew install thalius-ai/tap/hippo` | ☐ |
+| 3 | Private vulnerability reporting on | GitHub → hippo-cli → Settings → Security | README "Privacy and security" link | ☑ |
+| 4 | Repository `thalius-ai/homebrew-tap` + deploy key with write access, private key in secret `HOMEBREW_TAP_SSH_KEY` | GitHub | `brew install thalius-ai/tap/hippo` | ☑ |
 | 5 | npm organisation `thalius` and trusted publishers for 5 packages | npmjs.com | `npm install -g @thalius/hippo` | ☐ |
-| 6 | Apt signing key, private key in secret `APT_GPG_KEY` | GitHub secrets | apt repository | ☐ |
-| 7 | R2 bucket served at `apt.thalius.ai`, API token in secrets | Cloudflare | apt repository | ☐ |
+| 6 | Apt signing key, private key in secret `APT_GPG_KEY` | GitHub secrets | apt repository | ☑ (fingerprint 9FBB A06D 114D 2A1C 5452 072F 618E FAB6 C7CE CEC8) |
+| 7 | R2 bucket served at `apt.thalius.ai`, API token in secrets | Cloudflare | apt repository | Bucket `hippo-apt`, domain, `R2_ACCOUNT_ID`, `APT_R2_BUCKET` ☑ · token ☐ |
 | 8 | Apple Developer Program for Thalius AI AB, Developer ID certificate and notarization password in secrets | developer.apple.com | Signed macOS downloads, no Gatekeeper warning | ☐ |
 
 The release workflow skips any channel whose secrets are missing and says so, so a release can go out before every item is ticked.
@@ -50,7 +50,7 @@ Keep an offline copy of the secret key in the company password manager. Losing i
 
 1. Cloudflare → R2 → Create bucket `hippo-apt` (location automatic).
 2. Bucket → Settings → Custom domains → Connect `apt.thalius.ai`.
-3. R2 → Manage API tokens → Create API token: permission **Object Read & Write**, only bucket `hippo-apt`.
+3. R2 → Manage API tokens → Create API token: permission **Object Read & Write**, only bucket `hippo-apt`. An **Account** API token keeps working if a person leaves; it needs the Super Administrator of the Cloudflare account. A **User** API token works the same until its owner leaves the account.
 4. In hippo-cli → Settings → Secrets and variables → Actions:
    - secrets `R2_ACCOUNT_ID` (shown on the R2 overview), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`;
    - variable `APT_R2_BUCKET` = `hippo-apt`.
