@@ -397,7 +397,7 @@ fn setup(f: &mut Frame, area: Rect, app: &App, step: &Setup) {
             }
             lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
-                "Region: global, or one like europe-west1 or us-east5. Claude models must be enabled in the project's Model Garden.",
+                "Region: global (best), us or eu; Claude 5 models need one of these. Enable Claude models in the project's Model Garden first.",
                 dim(),
             )));
             if let Some(e) = error {

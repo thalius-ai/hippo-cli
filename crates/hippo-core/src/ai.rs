@@ -742,11 +742,12 @@ pub async fn gcloud_project() -> Option<String> {
         .filter(|p| p != "(unset)")
 }
 
+/// global, the multi-regions us and eu, or a single region such as us-east5.
 fn vertex_host(region: &str) -> String {
-    if region == "global" {
-        base("https://aiplatform.googleapis.com")
-    } else {
-        base(&format!("https://{region}-aiplatform.googleapis.com"))
+    match region {
+        "global" => base("https://aiplatform.googleapis.com"),
+        "us" | "eu" => base(&format!("https://aiplatform.{region}.rep.googleapis.com")),
+        r => base(&format!("https://{r}-aiplatform.googleapis.com")),
     }
 }
 
@@ -827,7 +828,7 @@ async fn vertex(
             cfg.model
         ))
         .json(&json!({
-            "anthropic_version": "vertex-2023-10-16",
+            "anthropic_version": "2026-10-21",
             "max_tokens": 16000,
             "stream": true,
             "system": SYSTEM_PROMPT,
@@ -856,7 +857,7 @@ async fn vertex(
             401 => " Run `gcloud auth application-default login`.",
             403 => " Check that the Vertex AI API is on in this project and that you may use it.",
             404 if claude => {
-                " Enable this Claude model in the project's Model Garden, or pick another region."
+                " Enable this Claude model in the project's Model Garden. Claude 5 models need region global, us or eu."
             }
             404 => " Check the model name and the region.",
             _ => "",
@@ -995,6 +996,10 @@ mod tests {
         assert_eq!(
             vertex_host("europe-west1"),
             "https://europe-west1-aiplatform.googleapis.com"
+        );
+        assert_eq!(
+            vertex_host("eu"),
+            "https://aiplatform.eu.rep.googleapis.com"
         );
         assert!(check_gcloud_name("project", "acme-ai").is_ok());
         assert!(check_gcloud_name("project", "../x").is_err());

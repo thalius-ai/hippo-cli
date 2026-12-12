@@ -129,7 +129,7 @@ pub async fn setup(provider: Option<String>, model: Option<String>) -> anyhow::R
             ));
         }
         if interactive {
-            let r = prompt_line("Region [global]: ")?;
+            let r = prompt_line("Region: global, us or eu [global]: ")?;
             if !r.is_empty() {
                 set.vertex_region = r;
             }
@@ -188,10 +188,10 @@ pub async fn setup(provider: Option<String>, model: Option<String>) -> anyhow::R
     set.key = key;
     let cfg = ai::save_choice(provider, &chosen, &set).await?;
     eprintln!(
-        "{} Answers come from {} ({}). Try: hippo ask \"your question\" or hippo cli",
+        "{} Answers come from {} · {}. Try: hippo ask \"your question\" or hippo cli",
         err_ok("✔"),
-        cfg.provider.label(),
-        cfg.model
+        cfg.model,
+        cfg.provider.label()
     );
     Ok(())
 }
@@ -330,7 +330,7 @@ impl ModelLabel for AiConfig {
         if self.model.is_empty() {
             self.provider.label().to_string()
         } else {
-            format!("{} ({})", self.model, self.provider.label())
+            format!("{} · {}", self.model, self.provider.label())
         }
     }
 }
