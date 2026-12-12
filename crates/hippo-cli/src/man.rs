@@ -94,7 +94,7 @@ fn extra_sections() -> Roff {
     example(
         &mut r,
         "Choose the AI for answers once, then ask:",
-        "hippo ai setup\nhippo ask \"Which contracts renew automatically?\"",
+        "hippo setup\nhippo ask \"Which contracts renew automatically?\"",
     );
     example(
         &mut r,
@@ -168,7 +168,7 @@ fn extra_sections() -> Roff {
     item(
         &mut r,
         "HIPPO_AI_PROVIDER, HIPPO_AI_MODEL",
-        "The AI that writes answers (anthropic, gemini, openai or ollama) and its model, instead of hippo ai setup.",
+        "The AI that writes answers (anthropic, gemini, openai or ollama) and its model, instead of hippo setup.",
     );
     item(
         &mut r,

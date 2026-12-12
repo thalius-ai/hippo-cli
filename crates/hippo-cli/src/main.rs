@@ -51,26 +51,6 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
-enum AiAction {
-    /// Pick the provider, give its key (kept in the Keychain or a private file) and the model.
-    Setup {
-        /// anthropic, gemini, openai or ollama.
-        #[arg(long)]
-        provider: Option<String>,
-        /// Model name; each provider has a default.
-        #[arg(long)]
-        model: Option<String>,
-    },
-    /// Which AI writes the answers.
-    Status,
-    /// Remove saved AI keys and the choice.
-    Forget {
-        /// Only this provider's key.
-        provider: Option<String>,
-    },
-}
-
-#[derive(Subcommand)]
 enum Command {
     /// Sign in with a code you confirm in the browser.
     Login {
@@ -120,10 +100,20 @@ enum Command {
         #[arg(long, short)]
         folder: Option<String>,
     },
-    /// Choose the AI that writes chat answers: Anthropic, Gemini, OpenAI or Ollama.
-    Ai {
-        #[command(subcommand)]
-        action: AiAction,
+    /// Choose the AI that writes the answers: Anthropic, Gemini, OpenAI or Ollama.
+    Setup {
+        /// anthropic, gemini, openai or ollama.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model name; each provider has a default.
+        #[arg(long)]
+        model: Option<String>,
+        /// Show which AI and model are in use.
+        #[arg(long, conflicts_with_all = ["forget", "provider", "model"])]
+        status: bool,
+        /// Remove the saved keys and choice.
+        #[arg(long, conflicts_with_all = ["provider", "model"])]
+        forget: bool,
     },
     /// Import files into a folder.
     Ingest {
@@ -186,6 +176,12 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    // Behave like other command-line tools when output is cut short (`hippo ask … | head`):
+    // stop quietly instead of failing on a closed pipe.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = Cli::parse();
     if cli.no_color {
         owo_colors::set_override(false);
@@ -262,11 +258,20 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Ask { question, folder } => {
             ai_cmd::ask(&client, &question.join(" "), folder, json).await
         }
-        Command::Ai { action } => match action {
-            AiAction::Setup { provider, model } => ai_cmd::setup(provider, model).await,
-            AiAction::Status => ai_cmd::status(json).await,
-            AiAction::Forget { provider } => ai_cmd::forget(provider).await,
-        },
+        Command::Setup {
+            provider,
+            model,
+            status,
+            forget,
+        } => {
+            if status {
+                ai_cmd::status(json).await
+            } else if forget {
+                ai_cmd::forget(None).await
+            } else {
+                ai_cmd::setup(provider, model).await
+            }
+        }
         Command::Ingest {
             paths,
             folder,

@@ -144,7 +144,7 @@ Planned, so hippo can be installed with each system's own tools:
 hippo login                                   # sign in once
 hippo ls                                      # the folders you can see
 hippo search "notice period" --folder Contracts
-hippo ai setup                                # once: the AI that writes chat answers
+hippo setup                                   # once: the AI that writes the answers
 hippo ask "Which contracts renew automatically?"
 hippo cli                                     # the full-screen app
 ```
@@ -196,22 +196,24 @@ hippo ask "What is our notice period?" --folder Contracts
 
 Hippocampus finds the matching extracts (one search), and an AI you choose writes a short answer that cites them as [S1], [S2]…, followed by the sources. Questions and answers can be in any language.
 
-The answer comes from your own AI account. Set it up once:
+The answer comes from your own AI account. Choose it once: open `hippo cli` and Chat asks for it (pick the provider, paste the key, pick the model), or run:
 
 ```sh
-hippo ai setup      # pick Anthropic, Gemini, OpenAI or Ollama, give the key, pick the model
-hippo ai status     # which AI and model are in use
-hippo ai forget     # remove saved keys
+hippo setup             # pick Anthropic, Gemini, OpenAI or Ollama, paste the key, pick the model
+hippo setup --status    # which AI and model are in use
+hippo setup --forget    # remove saved keys
 ```
+
+The key is checked right away by listing the models it can use, which costs nothing. In Chat, press `a` to change the AI later.
 
 | AI | Key | Default model |
 | --- | --- | --- |
-| Anthropic (Claude) | `ANTHROPIC_API_KEY` or `hippo ai setup` | `claude-opus-5-5` |
-| Google Gemini | `GEMINI_API_KEY` or `hippo ai setup` | `gemini-flash-latest` |
-| OpenAI | `OPENAI_API_KEY` or `hippo ai setup` | `gpt-5.4-mini` |
+| Anthropic Claude | `ANTHROPIC_API_KEY` or `hippo setup` | `claude-opus-5-5` |
+| Google Gemini (key from Google AI Studio, or a Google Cloud API key with the Gemini API on) | `GEMINI_API_KEY` or `hippo setup` | `gemini-flash-latest` |
+| OpenAI | `OPENAI_API_KEY` or `hippo setup` | `gpt-5.4-mini` |
 | Ollama, on your computer | none | the first model you pulled |
 
-`hippo ai setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Ollama they stay on your computer.
+`hippo setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Ollama they stay on your computer.
 
 ### Search
 
@@ -293,7 +295,7 @@ Chat, search, browse and import in one screen. Press **1** to **4** (or F1 to F4
 
 | View | What you do there |
 | --- | --- |
-| **1 Chat** | Type a question and press Enter. Answers stream in with their sources; follow-up questions keep the conversation. Ctrl+N starts a new chat. |
+| **1 Chat** | Type a question and press Enter. Answers stream in with their sources; follow-up questions keep the conversation. Ctrl+N starts a new chat; `a` changes the AI. The first time, Chat asks which AI to use and for its key. |
 | **2 Search** | Type and press Enter; ↑ ↓ move through the extracts. `/` starts a new search with an empty field. |
 | **3 Browse** | ↑ ↓ move, → opens a folder, ← goes back one level. The right side shows the folder's summary and the questions it answers. `c`, `s` and `i` chat about, search or import into the highlighted folder. |
 | **4 Import** | Your computer's folders: ↑ ↓ move, → into a folder, ← back up, Space marks a file or folder, `a` marks every file here, Enter imports. `f` types the Hippocampus folder to import into. |
@@ -366,7 +368,7 @@ A GitHub Actions job that keeps a repository's docs in Hippocampus:
 | `HIPPO_PROFILE` | Sign-in profile, as `--profile` |
 | `HIPPO_TOKEN_STORE=file` | On macOS, keep the sign-in in a file instead of the Keychain |
 | `HIPPO_CONFIG_DIR` | Where hippo keeps its settings |
-| `HIPPO_AI_PROVIDER`, `HIPPO_AI_MODEL` | The AI and model for chat answers, instead of `hippo ai setup` |
+| `HIPPO_AI_PROVIDER`, `HIPPO_AI_MODEL` | The AI and model for answers, instead of `hippo setup` |
 | `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | That provider's key |
 | `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
 | `HIPPO_AI_BASE_URL` | Send AI requests through a company gateway or proxy |

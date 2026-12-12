@@ -39,7 +39,7 @@ impl Provider {
 
     pub fn label(self) -> &'static str {
         match self {
-            Provider::Anthropic => "Anthropic (Claude)",
+            Provider::Anthropic => "Anthropic Claude",
             Provider::Gemini => "Google Gemini",
             Provider::Openai => "OpenAI",
             Provider::Ollama => "Ollama (local)",
@@ -100,7 +100,7 @@ pub struct AiConfig {
 }
 
 impl AiConfig {
-    /// Provider from HIPPO_AI_PROVIDER or `hippo ai setup`; key from the provider's
+    /// Provider from HIPPO_AI_PROVIDER or `hippo setup`; key from the provider's
     /// environment variable or the keychain / private file; model likewise.
     pub async fn load() -> Result<AiConfig> {
         let saved = ConfigFile::load()?.ai.unwrap_or_default();
@@ -118,7 +118,7 @@ impl AiConfig {
                     .find(|p| p.key_env().iter().any(|v| std::env::var(v).is_ok_and(|k| !k.is_empty())))
                     .ok_or_else(|| {
                         Error::InvalidInput(
-                            "Chat needs an AI to write answers. Run `hippo ai setup` to choose Anthropic, Gemini, OpenAI or Ollama.".into(),
+                            "Chat needs an AI to write answers. Run `hippo setup` to choose Anthropic, Gemini, OpenAI or Ollama.".into(),
                         )
                     })?,
             },
@@ -159,7 +159,7 @@ impl AiConfig {
                 key_source = "saved";
             } else {
                 return Err(Error::InvalidInput(format!(
-                    "No {} key. Run `hippo ai setup`, or set {}.",
+                    "No {} key. Run `hippo setup`, or set {}.",
                     provider.label(),
                     provider.key_env().join(" or ")
                 )));
@@ -173,6 +173,156 @@ impl AiConfig {
             ollama_url,
         })
     }
+}
+
+/// Where to get a key, shown during setup.
+pub fn key_page(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Anthropic => "https://console.anthropic.com/settings/keys",
+        Provider::Gemini => "https://aistudio.google.com/apikey",
+        Provider::Openai => "https://platform.openai.com/api-keys",
+        Provider::Ollama => "https://ollama.com/download",
+    }
+}
+
+/// A key found in this provider's environment variables, if any.
+pub fn env_key(provider: Provider) -> Option<String> {
+    provider
+        .key_env()
+        .iter()
+        .find_map(|v| std::env::var(v).ok().filter(|k| !k.is_empty()))
+}
+
+/// The models this key can use (also checks the key; listing models costs nothing).
+/// The provider's default model comes first when it is in the list.
+pub async fn list_models(
+    provider: Provider,
+    key: Option<&str>,
+    ollama_url: &str,
+) -> Result<Vec<String>> {
+    let http = llm_http()?;
+    let key = key.unwrap_or_default();
+    let who = provider.label();
+    let mut models: Vec<String> = match provider {
+        Provider::Ollama => return ollama_models(ollama_url).await,
+        Provider::Anthropic => {
+            let res = http
+                .get(format!(
+                    "{}/v1/models?limit=100",
+                    base("https://api.anthropic.com")
+                ))
+                .header("x-api-key", key)
+                .header("anthropic-version", "2026-10-21")
+                .send()
+                .await?;
+            if !res.status().is_success() {
+                return Err(provider_error(res, who).await);
+            }
+            let v: Value = res.json().await?;
+            ids(&v, "/data", "id")
+        }
+        Provider::Openai => {
+            let res = http
+                .get(format!("{}/v1/models", base("https://api.openai.com")))
+                .bearer_auth(key)
+                .send()
+                .await?;
+            if !res.status().is_success() {
+                return Err(provider_error(res, who).await);
+            }
+            let v: Value = res.json().await?;
+            let mut m = ids(&v, "/data", "id");
+            // Chat models only: no embeddings, images, audio or moderation models.
+            m.retain(|id| {
+                (id.starts_with("gpt-") || id.starts_with('o'))
+                    && ![
+                        "embedding",
+                        "image",
+                        "audio",
+                        "realtime",
+                        "tts",
+                        "transcribe",
+                        "moderation",
+                        "search",
+                    ]
+                    .iter()
+                    .any(|w| id.contains(w))
+            });
+            m
+        }
+        Provider::Gemini => {
+            let res = http
+                .get(format!(
+                    "{}/v1beta/models?pageSize=200",
+                    base("https://generativelanguage.googleapis.com")
+                ))
+                .header("x-goog-api-key", key)
+                .send()
+                .await?;
+            if !res.status().is_success() {
+                return Err(provider_error(res, who).await);
+            }
+            let v: Value = res.json().await?;
+            v.get("models")
+                .and_then(Value::as_array)
+                .map(|ms| {
+                    ms.iter()
+                        .filter(|m| {
+                            m.get("supportedGenerationMethods")
+                                .and_then(Value::as_array)
+                                .is_some_and(|g| {
+                                    g.iter().any(|x| x.as_str() == Some("generateContent"))
+                                })
+                        })
+                        .filter_map(|m| m.get("name").and_then(Value::as_str))
+                        .map(|n| n.trim_start_matches("models/").to_string())
+                        .filter(|n| n.contains("gemini"))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+    };
+    models.dedup();
+    if let Some(i) = models.iter().position(|m| m == provider.default_model()) {
+        let d = models.remove(i);
+        models.insert(0, d);
+    } else if !provider.default_model().is_empty() && provider == Provider::Gemini {
+        // `gemini-flash-latest` is an alias that the list may not show.
+        models.insert(0, provider.default_model().to_string());
+    }
+    Ok(models)
+}
+
+fn ids(v: &Value, list: &str, field: &str) -> Vec<String> {
+    v.pointer(list)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m.get(field).and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Saves the choice: the key (if given) in the Keychain or a private file, provider and
+/// model in the settings. Returns the configuration ready to use.
+pub async fn save_choice(
+    provider: Provider,
+    model: &str,
+    key: Option<&str>,
+    ollama_url: Option<&str>,
+) -> Result<AiConfig> {
+    if let Some(k) = key.filter(|k| !k.is_empty()) {
+        key_store(provider).save_raw(k.trim()).await?;
+    }
+    let mut cfg = ConfigFile::load()?;
+    cfg.ai = Some(AiChoice {
+        provider: Some(provider),
+        model: Some(model.to_string()),
+        ollama_url: ollama_url.map(String::from),
+    });
+    cfg.save()?;
+    AiConfig::load().await
 }
 
 pub fn key_store(provider: Provider) -> TokenStore {
@@ -271,9 +421,10 @@ async fn provider_error(res: reqwest::Response, who: &str) -> Error {
         })
         .unwrap_or_else(|| body.chars().take(200).collect());
     match status {
-        401 | 403 => Error::Auth(format!(
-            "{who} refused the key: {msg}. Run `hippo ai setup` to change it."
-        )),
+        401 | 403 => Error::InvalidInput(format!("{who} did not accept this key ({msg}).")),
+        400 if msg.to_lowercase().contains("api key") => {
+            Error::InvalidInput(format!("{who} did not accept this key ({msg})."))
+        }
         429 => Error::RateLimited(20),
         _ => Error::Api {
             status,

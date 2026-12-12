@@ -1,9 +1,9 @@
-//! `hippo ai setup | status | forget` and `hippo ask`.
+//! `hippo setup` (and --status, --forget) and `hippo ask`.
 
 use std::io::{IsTerminal, Write};
 
 use anyhow::bail;
-use hippo_core::ai::{self, AiChoice, AiConfig, Provider};
+use hippo_core::ai::{self, AiConfig, Provider};
 use hippo_core::config::ConfigFile;
 use hippo_core::{Client, Error};
 use serde_json::json;
@@ -73,16 +73,14 @@ pub async fn setup(provider: Option<String>, model: Option<String>) -> anyhow::R
             Error::InvalidInput("Provider: anthropic, gemini, openai or ollama.".into())
         })?,
         None if interactive => {
-            eprintln!("{}", err_bold("Which AI writes chat answers?"));
+            eprintln!("{}", err_bold("Which AI writes the answers?"));
             for (i, p) in Provider::ALL.iter().enumerate() {
-                let found = p
-                    .key_env()
-                    .iter()
-                    .find(|v| std::env::var(v).is_ok_and(|k| !k.is_empty()));
-                let note = match found {
-                    Some(v) => format!("  (key found in {v})"),
-                    None if !p.needs_key() => "  (runs on this computer, no key)".into(),
-                    None => String::new(),
+                let note = if ai::env_key(*p).is_some() {
+                    "  (key found)".to_string()
+                } else if !p.needs_key() {
+                    "  (runs on this computer, no key)".to_string()
+                } else {
+                    String::new()
                 };
                 eprintln!(
                     "  {}  {}{}",
@@ -91,7 +89,7 @@ pub async fn setup(provider: Option<String>, model: Option<String>) -> anyhow::R
                     err_dim(&note)
                 );
             }
-            let n: usize = prompt_line("Number: ")?.parse().unwrap_or(0);
+            let n: usize = prompt_line("Number [1]: ")?.parse().unwrap_or(1);
             *Provider::ALL
                 .get(n.wrapping_sub(1))
                 .ok_or_else(|| Error::InvalidInput("Pick 1 to 4.".into()))?
@@ -101,88 +99,68 @@ pub async fn setup(provider: Option<String>, model: Option<String>) -> anyhow::R
         )),
     };
 
-    let mut choice = AiChoice {
-        provider: Some(provider),
-        model: None,
-        ollama_url: None,
-    };
-    if provider == Provider::Ollama {
-        let url = if interactive {
-            let u = prompt_line("Ollama address [http://127.0.0.1:11434]: ")?;
-            if u.is_empty() {
-                "http://127.0.0.1:11434".to_string()
+    let ollama_url = std::env::var("OLLAMA_HOST")
+        .ok()
+        .map(|h| {
+            if h.starts_with("http") {
+                h
             } else {
-                u
+                format!("http://{h}")
             }
-        } else {
-            "http://127.0.0.1:11434".to_string()
+        })
+        .unwrap_or_else(|| "http://127.0.0.1:11434".into());
+    let mut key: Option<String> = None;
+    if provider.needs_key() {
+        let use_env = match ai::env_key(provider) {
+            Some(_) if interactive => {
+                prompt_line("Use the key already set on this computer? [Y/n] ")?.to_lowercase()
+                    != "n"
+            }
+            Some(_) => true,
+            None => false,
         };
-        let models = ai::ollama_models(&url).await?;
-        if models.is_empty() {
-            bail!(Error::InvalidInput(
-                "Ollama has no models yet. Pull one first, e.g. `ollama pull llama3.2`.".into()
-            ));
+        if !use_env {
+            if interactive {
+                eprintln!(
+                    "{}",
+                    err_dim(&format!("  Get a key at {}", ai::key_page(provider)))
+                );
+            }
+            let k = prompt_secret(&format!("{} key (hidden): ", provider.label()))?;
+            if k.is_empty() {
+                bail!(Error::InvalidInput("No key given.".into()));
+            }
+            key = Some(k);
         }
-        let picked = match model {
-            Some(m) => m,
-            None if interactive => {
-                for (i, m) in models.iter().enumerate() {
-                    eprintln!("  {}  {m}", err_bold(&(i + 1).to_string()));
-                }
-                let n: usize = prompt_line("Model number [1]: ")?.parse().unwrap_or(1);
-                models
-                    .get(n.saturating_sub(1))
-                    .cloned()
-                    .unwrap_or_else(|| models[0].clone())
-            }
-            None => models[0].clone(),
-        };
-        choice.model = Some(picked);
-        choice.ollama_url = Some(url);
-    } else {
-        let env_key = provider
-            .key_env()
-            .iter()
-            .find(|v| std::env::var(v).is_ok_and(|k| !k.is_empty()));
-        let key = match env_key {
-            Some(v)
-                if interactive
-                    && prompt_line(&format!("Use the key in {v}? [Y/n] "))?.to_lowercase()
-                        != "n" =>
-            {
-                None
-            }
-            _ => {
-                let k = prompt_secret(&format!("{} API key (hidden): ", provider.label()))?;
-                if k.is_empty() {
-                    bail!(Error::InvalidInput("No key given.".into()));
-                }
-                Some(k)
-            }
-        };
-        if let Some(k) = key {
-            let where_ = ai::key_store(provider).save_raw(&k).await?;
-            eprintln!("{} Key saved in the {where_}.", err_ok("✔"));
-        }
-        let default = provider.default_model();
-        let m = match model {
-            Some(m) => m,
-            None if interactive => {
-                let m = prompt_line(&format!("Model [{default}]: "))?;
-                if m.is_empty() { default.to_string() } else { m }
-            }
-            None => default.to_string(),
-        };
-        choice.model = Some(m);
     }
-    let mut cfg = ConfigFile::load()?;
-    cfg.ai = Some(choice.clone());
-    cfg.save()?;
+    let check_key = key.clone().or_else(|| ai::env_key(provider));
+    let pb = spinner("Checking the key and listing models…");
+    let models = ai::list_models(provider, check_key.as_deref(), &ollama_url).await;
+    pb.finish_and_clear();
+    let models = models?;
+    let chosen = match model {
+        Some(m) => m,
+        None if models.is_empty() => provider.default_model().to_string(),
+        None if interactive => {
+            eprintln!("{}", err_bold("Model"));
+            for (i, m) in models.iter().take(20).enumerate() {
+                eprintln!("  {}  {m}", err_bold(&(i + 1).to_string()));
+            }
+            let n: usize = prompt_line("Number [1]: ")?.parse().unwrap_or(1);
+            models
+                .get(n.saturating_sub(1))
+                .cloned()
+                .unwrap_or_else(|| models[0].clone())
+        }
+        None => models[0].clone(),
+    };
+    let ollama = (provider == Provider::Ollama).then_some(ollama_url.as_str());
+    let cfg = ai::save_choice(provider, &chosen, key.as_deref(), ollama).await?;
     eprintln!(
-        "{} Chat answers come from {} ({}). Try: hippo ask \"your question\"",
+        "{} Answers come from {} ({}). Try: hippo ask \"your question\" or hippo cli",
         err_ok("✔"),
-        provider.label(),
-        choice.model.unwrap_or_default()
+        cfg.provider.label(),
+        cfg.model
     );
     Ok(())
 }

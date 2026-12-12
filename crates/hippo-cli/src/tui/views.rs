@@ -5,9 +5,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
 use super::files::home_short;
-use super::{App, ChatState, Tab};
+use super::{App, ChatState, Setup, Tab};
 use crate::commands::wrap;
 use crate::ingest::Stage;
+use hippo_core::ai::{self, Provider};
 
 const ACCENT: Color = Color::Magenta;
 const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -116,7 +117,31 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
         f.render_widget(Line::from(Span::styled(format!(" {msg}"), style)), area);
         return;
     }
+    let setup_keys: &[(&str, &str)] = match &app.setup {
+        Some(Setup::Provider { .. }) => &[
+            ("↑↓", "choose"),
+            ("Enter", "next"),
+            ("Esc", "cancel"),
+            ("F1-F4", "views"),
+            ("Ctrl+C", "quit"),
+        ],
+        Some(Setup::Key { .. }) => &[
+            ("Cmd+V / paste", "key"),
+            ("Enter", "check"),
+            ("Esc", "back"),
+            ("Ctrl+U", "clear"),
+            ("Ctrl+C", "quit"),
+        ],
+        Some(Setup::Model { .. }) => &[
+            ("↑↓", "choose"),
+            ("Enter", "use this model"),
+            ("Esc", "back"),
+            ("Ctrl+C", "quit"),
+        ],
+        _ => &[("Ctrl+C", "quit")],
+    };
     let keys: &[(&str, &str)] = match (app.tab, app.editing) {
+        (Tab::Chat, _) if app.setup.is_some() => setup_keys,
         (Tab::Chat, true) => &[
             ("Enter", "ask"),
             ("Esc", "stop typing"),
@@ -129,6 +154,7 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
             ("↑↓", "scroll"),
             ("Enter", "type"),
             ("x", "all folders"),
+            ("a", "change AI"),
             ("Ctrl+N", "new chat"),
             ("q", "quit"),
         ],
@@ -231,7 +257,162 @@ fn cited(line: &str) -> Line<'static> {
     Line::from(spans)
 }
 
+fn setup(f: &mut Frame, area: Rect, app: &App, step: &Setup) {
+    let mut lines: Vec<Line> = Vec::new();
+    let title;
+    match step {
+        Setup::Provider { sel } => {
+            title = "Choose the AI that writes the answers".to_string();
+            lines.push(Line::from(Span::styled(
+                "Hippocampus finds the extracts in your documents; this AI writes the answer from them.",
+                dim(),
+            )));
+            lines.push(Line::raw(""));
+            for (i, p) in Provider::ALL.iter().enumerate() {
+                let about = match p {
+                    Provider::Anthropic => "Claude · needs an Anthropic API key",
+                    Provider::Gemini => "Google · needs a Gemini API key",
+                    Provider::Openai => "ChatGPT models · needs an OpenAI API key",
+                    Provider::Ollama => "runs on your computer · no key, nothing leaves it",
+                };
+                let found = if ai::env_key(*p).is_some() {
+                    "  · key found on this computer"
+                } else {
+                    ""
+                };
+                let selected = i == *sel;
+                let marker = if selected { "▌ " } else { "  " };
+                let style = if selected {
+                    accent().add_modifier(Modifier::BOLD)
+                } else {
+                    bold()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(marker, accent()),
+                    Span::styled(format!("{}  {}", i + 1, p.label()), style),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(about, dim()),
+                    Span::styled(found, Style::new().fg(Color::Green)),
+                ]));
+            }
+        }
+        Setup::Key {
+            provider,
+            input,
+            error,
+        } => {
+            title = format!("{} key", provider.label());
+            lines.push(Line::raw(format!(
+                "Paste your {} API key and press Enter.",
+                provider.label()
+            )));
+            lines.push(Line::from(Span::styled(
+                format!("Get one at {}", ai::key_page(*provider)),
+                dim(),
+            )));
+            lines.push(Line::raw(""));
+            let shown = if input.is_empty() {
+                String::new()
+            } else {
+                let tail: String = input
+                    .chars()
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                format!(
+                    "{}{}",
+                    "•".repeat(input.chars().count().saturating_sub(4).min(40)),
+                    tail
+                )
+            };
+            lines.push(Line::from(vec![
+                Span::styled("› ", accent()),
+                Span::raw(shown),
+                Span::styled(" ", Style::new().add_modifier(Modifier::REVERSED)),
+            ]));
+            if input.is_empty() && ai::env_key(*provider).is_some() {
+                lines.push(Line::from(Span::styled(
+                    "A key is already set on this computer: press Enter to use it.",
+                    Style::new().fg(Color::Green),
+                )));
+            }
+            if let Some(e) = error {
+                lines.push(Line::raw(""));
+                for l in wrap(e, area.width.saturating_sub(4) as usize) {
+                    lines.push(Line::from(Span::styled(l, Style::new().fg(Color::Red))));
+                }
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::from(Span::styled(
+                "The key is kept in the macOS Keychain (or a file only you can read on Linux) and sent only to the provider.",
+                dim(),
+            )));
+        }
+        Setup::Checking { provider, .. } => {
+            title = provider.label().to_string();
+            lines.push(Line::from(vec![
+                Span::styled(spin(app), accent()),
+                Span::raw(if provider.needs_key() {
+                    " Checking the key and listing models…"
+                } else {
+                    " Asking Ollama for its models…"
+                }),
+            ]));
+        }
+        Setup::Model {
+            provider,
+            models,
+            sel,
+            ..
+        } => {
+            title = format!("{} · model", provider.label());
+            lines.push(Line::from(Span::styled(
+                "Choose the model. The first one is a good default.",
+                dim(),
+            )));
+            lines.push(Line::raw(""));
+            let height = area.height.saturating_sub(6) as usize;
+            let start = sel.saturating_sub(height.saturating_sub(1));
+            for (i, m) in models.iter().enumerate().skip(start).take(height) {
+                let selected = i == *sel;
+                lines.push(Line::from(vec![
+                    Span::styled(if selected { "▌ " } else { "  " }, accent()),
+                    Span::styled(
+                        m.clone(),
+                        if selected {
+                            accent().add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::new()
+                        },
+                    ),
+                ]));
+            }
+        }
+        Setup::Saving => {
+            title = "Saving".into();
+            lines.push(Line::from(vec![
+                Span::styled(spin(app), accent()),
+                Span::raw(" Saving…"),
+            ]));
+        }
+    }
+    f.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .block(panel(&title, true)),
+        area,
+    );
+}
+
 fn chat(f: &mut Frame, area: Rect, app: &App) {
+    if let Some(step) = &app.setup {
+        return setup(f, area, app, step);
+    }
     let [top, input] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
     let width = top.width.saturating_sub(4).max(20) as usize;
     let mut lines: Vec<Line> = Vec::new();
@@ -272,7 +453,7 @@ fn chat(f: &mut Frame, area: Rect, app: &App) {
                 }
                 lines.push(Line::raw(""));
                 lines.push(Line::from(Span::styled(
-                    "Quit (q), run `hippo ai setup` and choose Anthropic, Gemini, OpenAI or Ollama.",
+                    "Press a to choose Anthropic, Gemini, OpenAI or Ollama and give its key.",
                     dim(),
                 )));
             }
@@ -339,6 +520,10 @@ fn chat(f: &mut Frame, area: Rect, app: &App) {
             for l in wrap(e, width) {
                 lines.push(Line::from(Span::styled(l, Style::new().fg(Color::Red))));
             }
+            lines.push(Line::from(Span::styled(
+                "Press Esc, then a, to change the AI or its key.",
+                dim(),
+            )));
         }
         if matches!(item.state, ChatState::Done | ChatState::Writing)
             && !item.hits.is_empty()

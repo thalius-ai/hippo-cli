@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hippo_core::Client;
-use hippo_core::ai::AiConfig;
+use hippo_core::ai::{self, AiConfig, Provider};
 use hippo_core::api::SearchRequest;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::runtime::Handle;
@@ -39,6 +39,8 @@ pub enum Msg {
     Folders(Result<Vec<String>, String>),
     Summary(String, Result<String, String>),
     ImportStage(usize, Stage),
+    SetupModels(Result<Vec<String>, String>),
+    SetupSaved(Result<AiConfig, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +66,29 @@ pub struct FolderRow {
     pub has_children: bool,
 }
 
+/// The in-app AI setup shown in Chat: provider, then key, then model.
+pub enum Setup {
+    Provider {
+        sel: usize,
+    },
+    Key {
+        provider: Provider,
+        input: String,
+        error: Option<String>,
+    },
+    Checking {
+        provider: Provider,
+        key: Option<String>,
+    },
+    Model {
+        provider: Provider,
+        key: Option<String>,
+        models: Vec<String>,
+        sel: usize,
+    },
+    Saving,
+}
+
 pub struct ImportItem {
     pub name: String,
     pub stage: Stage,
@@ -78,6 +103,7 @@ pub struct App {
     pub accepted: Vec<String>,
     // Chat
     pub ai: Result<AiConfig, String>,
+    pub setup: Option<Setup>,
     pub chat_input: String,
     pub chat: Vec<ChatItem>,
     pub chat_scope: Option<String>,
@@ -122,6 +148,7 @@ pub async fn run(client: Client) -> anyhow::Result<()> {
         plan: Some(model::plan(&plan)),
         picker: Picker::new(start, &accepted),
         accepted,
+        setup: ai.is_err().then_some(Setup::Provider { sel: 0 }),
         ai,
         chat_input: String::new(),
         chat: Vec::new(),
@@ -286,6 +313,47 @@ impl App {
             Msg::Summary(name, r) => {
                 self.summaries.insert(name, r);
             }
+            Msg::SetupModels(r) => {
+                if let Some(Setup::Checking { provider, key }) = self.setup.take() {
+                    self.setup = Some(match r {
+                        Ok(models) if !models.is_empty() => Setup::Model {
+                            provider,
+                            key,
+                            models,
+                            sel: 0,
+                        },
+                        Ok(_) => Setup::Key {
+                            provider,
+                            input: String::new(),
+                            error: Some("No models found for this key.".into()),
+                        },
+                        Err(e) => Setup::Key {
+                            provider,
+                            input: key.unwrap_or_default(),
+                            error: Some(e),
+                        },
+                    });
+                }
+            }
+            Msg::SetupSaved(r) => match r {
+                Ok(cfg) => {
+                    self.setup = None;
+                    self.say(
+                        format!(
+                            "Answers by {} · {}. Ask away.",
+                            cfg.model,
+                            cfg.provider.label()
+                        ),
+                        false,
+                    );
+                    self.ai = Ok(cfg);
+                    self.editing = true;
+                }
+                Err(e) => {
+                    self.setup = Some(Setup::Provider { sel: 0 });
+                    self.say(e, true);
+                }
+            },
             Msg::ImportStage(i, stage) => {
                 if let Some(item) = self.imports.get_mut(i) {
                     item.stage = stage;
@@ -378,6 +446,181 @@ impl App {
                 seq,
                 r.map(|(a, _)| a).map_err(|e| e.to_string()),
             ));
+        });
+    }
+
+    // ---------- AI setup (inside Chat) ----------
+
+    fn ollama_url() -> String {
+        std::env::var("OLLAMA_HOST")
+            .ok()
+            .map(|h| {
+                if h.starts_with("http") {
+                    h
+                } else {
+                    format!("http://{h}")
+                }
+            })
+            .unwrap_or_else(|| "http://127.0.0.1:11434".into())
+    }
+
+    fn check_key(&mut self, provider: Provider, key: Option<String>) {
+        self.setup = Some(Setup::Checking {
+            provider,
+            key: key.clone(),
+        });
+        let probe = key.or_else(|| ai::env_key(provider));
+        let url = Self::ollama_url();
+        self.spawn(async move {
+            Msg::SetupModels(
+                ai::list_models(provider, probe.as_deref(), &url)
+                    .await
+                    .map_err(|e| e.to_string()),
+            )
+        });
+    }
+
+    fn setup_key(&mut self, k: KeyEvent) {
+        let can_cancel = self.ai.is_ok();
+        let Some(step) = self.setup.take() else {
+            return;
+        };
+        self.status = None;
+        self.setup = Some(match step {
+            Setup::Provider { sel } => match k.code {
+                KeyCode::Up | KeyCode::Char('k') => Setup::Provider {
+                    sel: sel.saturating_sub(1),
+                },
+                KeyCode::Down | KeyCode::Char('j') => Setup::Provider {
+                    sel: (sel + 1).min(Provider::ALL.len() - 1),
+                },
+                KeyCode::Char(c @ '1'..='4') => Setup::Provider {
+                    sel: c as usize - '1' as usize,
+                },
+                KeyCode::Enter | KeyCode::Right => {
+                    let provider = Provider::ALL[sel];
+                    if provider.needs_key() {
+                        Setup::Key {
+                            provider,
+                            input: String::new(),
+                            error: None,
+                        }
+                    } else {
+                        self.check_key(provider, None);
+                        return;
+                    }
+                }
+                KeyCode::Esc if can_cancel => return,
+                _ => Setup::Provider { sel },
+            },
+            Setup::Key {
+                provider,
+                mut input,
+                mut error,
+            } => match k.code {
+                KeyCode::Enter => {
+                    if input.trim().is_empty() && ai::env_key(provider).is_none() {
+                        Setup::Key {
+                            provider,
+                            input,
+                            error: Some("Paste the key first.".into()),
+                        }
+                    } else {
+                        let key = (!input.trim().is_empty()).then(|| input.trim().to_string());
+                        self.check_key(provider, key);
+                        return;
+                    }
+                }
+                KeyCode::Esc | KeyCode::Left if input.is_empty() || k.code == KeyCode::Esc => {
+                    let sel = Provider::ALL
+                        .iter()
+                        .position(|p| *p == provider)
+                        .unwrap_or(0);
+                    Setup::Provider { sel }
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                    Setup::Key {
+                        provider,
+                        input,
+                        error: None,
+                    }
+                }
+                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => Setup::Key {
+                    provider,
+                    input: String::new(),
+                    error: None,
+                },
+                KeyCode::Char(c) => {
+                    input.push(c);
+                    error = None;
+                    Setup::Key {
+                        provider,
+                        input,
+                        error,
+                    }
+                }
+                _ => Setup::Key {
+                    provider,
+                    input,
+                    error,
+                },
+            },
+            Setup::Checking { provider, key } => Setup::Checking { provider, key },
+            Setup::Model {
+                provider,
+                key,
+                models,
+                sel,
+            } => match k.code {
+                KeyCode::Up | KeyCode::Char('k') => Setup::Model {
+                    provider,
+                    key,
+                    models,
+                    sel: sel.saturating_sub(1),
+                },
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let n = models.len();
+                    Setup::Model {
+                        provider,
+                        key,
+                        models,
+                        sel: (sel + 1).min(n.saturating_sub(1)),
+                    }
+                }
+                KeyCode::Enter | KeyCode::Right => {
+                    let model = models[sel].clone();
+                    let url = (provider == Provider::Ollama).then(Self::ollama_url);
+                    self.spawn(async move {
+                        Msg::SetupSaved(
+                            ai::save_choice(provider, &model, key.as_deref(), url.as_deref())
+                                .await
+                                .map_err(|e| e.to_string()),
+                        )
+                    });
+                    Setup::Saving
+                }
+                KeyCode::Esc | KeyCode::Left => {
+                    if provider.needs_key() {
+                        Setup::Key {
+                            provider,
+                            input: key.unwrap_or_default(),
+                            error: None,
+                        }
+                    } else {
+                        Setup::Provider {
+                            sel: Provider::ALL.len() - 1,
+                        }
+                    }
+                }
+                _ => Setup::Model {
+                    provider,
+                    key,
+                    models,
+                    sel,
+                },
+            },
+            Setup::Saving => Setup::Saving,
         });
     }
 
@@ -582,6 +825,12 @@ impl App {
     // ---------- keys ----------
 
     fn on_paste(&mut self, p: &str) {
+        if let (Tab::Chat, Some(Setup::Key { input, error, .. })) = (self.tab, self.setup.as_mut())
+        {
+            input.push_str(p.trim());
+            *error = None;
+            return;
+        }
         if !self.editing {
             return;
         }
@@ -615,6 +864,9 @@ impl App {
             KeyCode::F(4) => return self.switch(Tab::Import),
             _ => {}
         }
+        if self.tab == Tab::Chat && self.setup.is_some() {
+            return self.setup_key(k);
+        }
         if self.editing {
             return self.on_edit_key(k);
         }
@@ -640,6 +892,15 @@ impl App {
                 KeyCode::PageUp => self.chat_scroll = self.chat_scroll.saturating_add(10),
                 KeyCode::PageDown => self.chat_scroll = self.chat_scroll.saturating_sub(10),
                 KeyCode::Char('x') => self.chat_scope = None,
+                KeyCode::Char('a') => {
+                    let sel = self
+                        .ai
+                        .as_ref()
+                        .ok()
+                        .and_then(|c| Provider::ALL.iter().position(|p| *p == c.provider))
+                        .unwrap_or(0);
+                    self.setup = Some(Setup::Provider { sel });
+                }
                 KeyCode::Enter | KeyCode::Char('/') | KeyCode::Char('e') | KeyCode::Tab => {
                     self.editing = true
                 }

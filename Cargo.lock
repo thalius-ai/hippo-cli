@@ -819,6 +819,7 @@ dependencies = [
  "comfy-table",
  "hippo-core",
  "indicatif",
+ "libc",
  "owo-colors",
  "ratatui",
  "reqwest",
