@@ -245,6 +245,11 @@ hippo ingest ./handbook --recursive --folder "HR policies"
 
 hippo uploads each file, then waits until Hippocampus has read it. A folder that doesn't exist yet is created. Files of a type Hippocampus doesn't take are skipped with a note. Accepted types: PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), Markdown and plain text. Importing uses credits per page.
 
+**Cloud drives.** hippo reads the folder that the Google Drive, OneDrive, Dropbox, iCloud Drive or Box app keeps on your computer; it never signs in to those services. Two things to know:
+
+- **Online-only files** (shown in the cloud app with a cloud icon) are not on your computer yet. `hippo ingest` leaves them out and says how many; add `--download` to let the cloud app fetch and import them. In `hippo cli`, hippo asks first and shows their number and size. hippo recognises online-only files on macOS.
+- **Google Docs, Sheets and Slides** appear as small link files (`.gdoc`, `.gsheet`, `.gslides`) that hold no content. Download them as PDF or Word in Google Drive first.
+
 `--no-wait` returns right after the upload and prints a job id; `hippo job <id>` shows how far it got.
 
 ### Folders, credits and documents
@@ -298,7 +303,7 @@ Chat, search, browse and import in one screen. Press **1** to **4** (or F1 to F4
 | **1 Chat** | Type a question and press Enter. Answers stream in with their sources; follow-up questions keep the conversation. Ctrl+N starts a new chat; `a` changes the AI. The first time, Chat asks which AI to use and for its key. |
 | **2 Search** | Type and press Enter; ↑ ↓ move through the extracts. `/` starts a new search with an empty field. |
 | **3 Browse** | ↑ ↓ move, → opens a folder, ← goes back one level. The right side shows the folder's summary and the questions it answers. `c`, `s` and `i` chat about, search or import into the highlighted folder. |
-| **4 Import** | Your computer's folders: ↑ ↓ move, → into a folder, ← back up, Space marks a file or folder, `a` marks every file here, Enter imports. `f` types the Hippocampus folder to import into. |
+| **4 Import** | Opens on the places to import from: this folder, your home folder and the Google Drive, OneDrive, Dropbox, iCloud Drive or Box folders that sync to this computer. ↑ ↓ move, → into a folder, ← back up, Space marks a file or folder, `a` marks every file here, Enter imports, `s` returns to the places. `f` types the Hippocampus folder to import into. |
 
 Everywhere: Esc stops typing, `q` or Ctrl+C quits.
 

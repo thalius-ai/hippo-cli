@@ -4,7 +4,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
 
-use super::files::home_short;
 use super::{App, ChatState, Setup, Tab};
 use crate::commands::wrap;
 use crate::ingest::Stage;
@@ -203,7 +202,7 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
             ("a", "mark all"),
             ("Enter", "import"),
             ("f", "folder"),
-            ("~", "home"),
+            ("s", "places"),
             ("q", "quit"),
         ],
     };
@@ -800,17 +799,21 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
             .iter()
             .map(|e| {
                 let marked = p.marked.contains(&e.path);
-                let mark = if !e.accepted {
+                let mark = if !e.accepted || p.at_sources {
                     "   "
                 } else if marked {
                     "[x]"
                 } else {
                     "[ ]"
                 };
-                let name: String = format!("{}{}", e.name, if e.is_dir { "/" } else { "" })
-                    .chars()
-                    .take(w)
-                    .collect();
+                let name: String = format!(
+                    "{}{}",
+                    e.name,
+                    if e.is_dir && !p.at_sources { "/" } else { "" }
+                )
+                .chars()
+                .take(w)
+                .collect();
                 let style = if !e.accepted {
                     dim()
                 } else if e.is_dir {
@@ -820,7 +823,7 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
                 } else {
                     Style::new()
                 };
-                ListItem::new(Line::from(vec![
+                let mut spans = vec![
                     Span::styled(
                         format!("{mark} "),
                         if marked {
@@ -830,7 +833,11 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
                         },
                     ),
                     Span::styled(name, style),
-                ]))
+                ];
+                if let Some(note) = e.note() {
+                    spans.push(Span::styled(format!("  · {note}"), dim()));
+                }
+                ListItem::new(Line::from(spans))
             })
             .collect();
         if let Some(e) = &p.error {
@@ -841,18 +848,7 @@ fn import(f: &mut Frame, area: Rect, app: &App) {
         } else if items.is_empty() {
             items.push(ListItem::new(Span::styled("    (empty folder)", dim())));
         }
-        let title = if p.marked.is_empty() {
-            format!(
-                "{} · Space marks files or folders, Enter imports",
-                home_short(&p.dir)
-            )
-        } else {
-            format!(
-                "{} · {} marked · Enter imports",
-                home_short(&p.dir),
-                p.marked.len()
-            )
-        };
+        let title = p.title();
         let mut state = ListState::default().with_selected(Some(p.sel));
         f.render_stateful_widget(
             List::new(items)

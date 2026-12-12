@@ -743,6 +743,12 @@ impl App {
     // ---------- Import ----------
 
     fn start_import(&mut self) {
+        self.begin_import(None)
+    }
+
+    /// `download`: None asks first when marked files are online only; Some(true)
+    /// downloads them, Some(false) leaves them out.
+    fn begin_import(&mut self, download: Option<bool>) {
         if self.imports.iter().any(|i| !i.stage.finished()) {
             self.say("An import is still running.", true);
             return;
@@ -761,13 +767,33 @@ impl App {
             );
             return;
         }
-        let files = match ingest::collect_files(&chosen, true) {
+        let mut files = match ingest::collect_files(&chosen, true) {
             Ok(f) => f,
             Err(e) => {
                 self.say(e.to_string(), true);
                 return;
             }
         };
+        let online = files::download_of(&files, |f| {
+            files::online_bytes(f).filter(|_| ingest::refuse_type(f, &self.accepted).is_none())
+        });
+        if !online.online.is_empty() {
+            match download {
+                None => {
+                    self.say(online.question(), false);
+                    self.picker.confirm = Some(online);
+                    return;
+                }
+                Some(false) => {
+                    files.retain(|f| !online.online.contains(f));
+                    if files.is_empty() {
+                        self.say("Nothing imported: every marked file is online only.", true);
+                        return;
+                    }
+                }
+                Some(true) => {}
+            }
+        }
         self.picking = false;
         self.editing = false;
         self.status = None;
@@ -789,7 +815,12 @@ impl App {
                     let _ = tx.send(Msg::ImportStage(i, Stage::Failed(why)));
                     continue;
                 }
-                let _ = tx.send(Msg::ImportStage(i, Stage::Uploading));
+                let first = if files::online_bytes(f).is_some() {
+                    Stage::Downloading
+                } else {
+                    Stage::Uploading
+                };
+                let _ = tx.send(Msg::ImportStage(i, first));
                 match ingest::upload(&c, &folder, f).await {
                     Ok(id) => {
                         let _ =
@@ -979,7 +1010,16 @@ impl App {
                     return;
                 }
                 let acc = self.accepted.clone();
+                if self.picker.confirm.take().is_some() {
+                    match k.code {
+                        KeyCode::Enter => self.begin_import(Some(true)),
+                        KeyCode::Char('x') => self.begin_import(Some(false)),
+                        _ => self.say("Nothing imported.", false),
+                    }
+                    return;
+                }
                 match k.code {
+                    KeyCode::Char('s') => self.picker.show_sources(&acc),
                     KeyCode::Up | KeyCode::Char('k') => self.picker.up(),
                     KeyCode::Down | KeyCode::Char('j') => self.picker.down(),
                     KeyCode::Right | KeyCode::Char('l') => {

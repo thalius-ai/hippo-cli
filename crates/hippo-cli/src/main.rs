@@ -126,6 +126,10 @@ enum Command {
         /// Import every file inside the given folders.
         #[arg(long, short)]
         recursive: bool,
+        /// Also import online-only files of Google Drive, OneDrive, Dropbox or iCloud:
+        /// the cloud app downloads each one first. Without this they are left out.
+        #[arg(long)]
+        download: bool,
         /// Return after the upload; do not wait for the import to finish.
         #[arg(long)]
         no_wait: bool,
@@ -276,8 +280,17 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             paths,
             folder,
             recursive,
+            download,
             no_wait,
-        } => ingest::run(&client, &paths, &folder, recursive, !no_wait, json).await,
+        } => {
+            let opts = ingest::Options {
+                recursive,
+                download,
+                wait: !no_wait,
+                json,
+            };
+            ingest::run(&client, &paths, &folder, opts).await
+        }
         Command::Job { id } => commands::job(&client, &id, json).await,
         Command::Info { id } => commands::info(&client, &id, json).await,
         Command::Pdf { id, output, force } => {
