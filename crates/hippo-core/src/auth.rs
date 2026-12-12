@@ -240,6 +240,7 @@ pub async fn refresh(
     server: &ServerMetadata,
     old: &Tokens,
 ) -> Result<Tokens> {
+    let resource = old.resource.as_str();
     let Some(rt) = old.refresh_token.as_deref() else {
         return Err(Error::SessionExpired);
     };
@@ -249,14 +250,14 @@ pub async fn refresh(
             ("grant_type", "refresh_token"),
             ("refresh_token", rt),
             ("client_id", old.client_id.as_str()),
-            ("resource", old.resource.as_str()),
+            ("resource", resource),
         ])
         .send()
         .await?;
     if res.status().is_success() {
         let t: TokenResponse = res.json().await?;
         let d = Discovery {
-            resource: old.resource.clone(),
+            resource: resource.to_string(),
             server: server.clone(),
         };
         // Refresh tokens rotate; keep the old one only if the server sent none.

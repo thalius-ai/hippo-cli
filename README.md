@@ -34,9 +34,10 @@
 
 **hippo** is the command-line client for [Hippocampus](https://www.thalius.ai), your team's shared memory of documents. It signs in as you and sees exactly what you see in the web app.
 
+- **Ask** in any language and get a short answer with its sources, written by the AI you choose (Claude, Gemini, OpenAI, Vertex AI in your Google Cloud, or a local Ollama).
 - **Search by meaning**, in any language, and get the exact extract with its document, section and page.
 - **Import** files or whole folders, with progress for each file.
-- **Browse** folders and read the summary Hippocampus keeps for each, with the questions it can answer.
+- **Browse** your folders with the arrow keys and read the summary Hippocampus keeps for each, with the questions it can answer.
 - **Automate**: `--json` output, stable exit codes and API-client sign-in for CI jobs.
 
 ---
@@ -143,6 +144,8 @@ Planned, so hippo can be installed with each system's own tools:
 hippo login                                   # sign in once
 hippo ls                                      # the folders you can see
 hippo search "notice period" --folder Contracts
+hippo setup                                   # once: the AI that writes the answers
+hippo ask "Which contracts renew automatically?"
 hippo cli                                     # the full-screen app
 ```
 
@@ -183,6 +186,35 @@ export HIPPO_PROFILE=work                     # or for the whole shell session
 ---
 
 ## Everyday use
+
+### Ask
+
+```sh
+hippo ask "Which supplier contracts renew automatically?"
+hippo ask "What is our notice period?" --folder Contracts
+```
+
+Hippocampus finds the matching extracts (one search), and an AI you choose writes a short answer that cites them as [S1], [S2]…, followed by the sources. Questions and answers can be in any language.
+
+The answer comes from your own AI account. Choose it once: open `hippo cli` and Chat asks for it (pick the provider, paste the key, pick the model), or run:
+
+```sh
+hippo setup             # pick Anthropic, Gemini, OpenAI, Vertex AI or Ollama, then the key (or project), then the model
+hippo setup --status    # which AI and model are in use
+hippo setup --forget    # remove saved keys
+```
+
+The key is checked right away by listing the models it can use, which costs nothing. In Chat, press `a` to change the AI later.
+
+| AI | Key | Default model |
+| --- | --- | --- |
+| Anthropic Claude | `ANTHROPIC_API_KEY` or `hippo setup` | `claude-opus-5-5` |
+| Google Gemini (key from Google AI Studio, or a Google Cloud API key with the Gemini API on) | `GEMINI_API_KEY` or `hippo setup` | `gemini-flash-latest` |
+| OpenAI | `OPENAI_API_KEY` or `hippo setup` | `gpt-5.4-mini` |
+| Google Cloud Vertex AI: Claude or Gemini in your Google Cloud project | none: uses your `gcloud` sign-in (`gcloud auth application-default login`, or a service account) | `claude-opus-5-5` |
+| Ollama, on your computer | none | the first model you pulled |
+
+`hippo setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Vertex AI they stay in your Google Cloud project, and with Ollama on your computer. For Claude on Vertex AI, enable the model in the project's Model Garden first.
 
 ### Search
 
@@ -228,7 +260,7 @@ hippo pdf <document-id>      # download the original PDF
 
 <img src="docs/images/credits.png" alt="hippo credits and hippo ls: plan, credits left, prices and the list of folders" width="760">
 
-Only `search` and `ingest` use credits; every other command is free.
+Only `search`, `ask` and `ingest` use credits; every other command is free.
 
 ### Help
 
@@ -249,7 +281,7 @@ Built from source? Write the man pages with `hippo man --dir ~/.local/share/man/
 hippo cli
 ```
 
-Search, browse and import in one screen. Press **1**, **2** or **3** to switch.
+Chat, search, browse and import in one screen. Press **1** to **4** (or F1 to F4) to switch.
 
 <table>
   <tr>
@@ -257,20 +289,19 @@ Search, browse and import in one screen. Press **1**, **2** or **3** to switch.
     <td width="50%"><img src="docs/images/cli-import.png" alt="Import view: files and target folder, with progress for three files"></td>
   </tr>
   <tr>
-    <td align="center"><b>2 Browse</b>: folders and their summaries</td>
-    <td align="center"><b>3 Import</b>: a file or a whole folder</td>
+    <td align="center"><b>3 Browse</b>: folders and their summaries</td>
+    <td align="center"><b>4 Import</b>: pick files on your computer</td>
   </tr>
 </table>
 
-| Key | Search | Browse | Import |
-| --- | --- | --- | --- |
-| Enter | Search | Search in this folder | Next field, then start |
-| ↑ ↓ | Move through results | Move through folders | |
-| `i` | | Import into this folder | |
-| `a` | | | Search what you just imported |
-| Esc | Stop typing · back to all folders | | Stop typing |
-| `1` `2` `3` or F1 F2 F3 | Switch view | Switch view | Switch view |
-| `q` or Ctrl+C | Quit | Quit | Quit |
+| View | What you do there |
+| --- | --- |
+| **1 Chat** | Type a question and press Enter. Answers stream in with their sources; follow-up questions keep the conversation. Ctrl+N starts a new chat; `a` changes the AI. The first time, Chat asks which AI to use and for its key. |
+| **2 Search** | Type and press Enter; ↑ ↓ move through the extracts. `/` starts a new search with an empty field. |
+| **3 Browse** | ↑ ↓ move, → opens a folder, ← goes back one level. The right side shows the folder's summary and the questions it answers. `c`, `s` and `i` chat about, search or import into the highlighted folder. |
+| **4 Import** | Your computer's folders: ↑ ↓ move, → into a folder, ← back up, Space marks a file or folder, `a` marks every file here, Enter imports. `f` types the Hippocampus folder to import into. |
+
+Everywhere: Esc stops typing, `q` or Ctrl+C quits.
 
 The credits in the top-right corner update after every search and import.
 
@@ -338,6 +369,11 @@ A GitHub Actions job that keeps a repository's docs in Hippocampus:
 | `HIPPO_PROFILE` | Sign-in profile, as `--profile` |
 | `HIPPO_TOKEN_STORE=file` | On macOS, keep the sign-in in a file instead of the Keychain |
 | `HIPPO_CONFIG_DIR` | Where hippo keeps its settings |
+| `HIPPO_AI_PROVIDER`, `HIPPO_AI_MODEL` | The AI and model for answers, instead of `hippo setup` |
+| `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` | That provider's key |
+| `OLLAMA_HOST` | Where Ollama runs (default `http://127.0.0.1:11434`) |
+| `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` | Project and region for Vertex AI (default region `global`) |
+| `HIPPO_AI_BASE_URL` | Send AI requests through a company gateway or proxy |
 | `HTTPS_PROXY`, `NO_PROXY` | Reach Hippocampus through a proxy |
 | `NO_COLOR` | No colours |
 
