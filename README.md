@@ -52,14 +52,20 @@ macOS 12 or newer, on Apple silicon or Intel.
 
 | Way | Command | Status |
 | --- | --- | --- |
-| Homebrew | `brew install thalius-ai/tap/hippo` | Coming soon |
+| Homebrew | `brew install thalius-ai/tap/hippo` | **Available** |
+| Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | **Available** |
+| Download | `hippo-<version>-macos-universal.tar.gz` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | **Available** |
 | npm | `npm install -g @thalius/hippo` | Coming soon |
-| Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | With the first release |
-| Download | `hippo-<version>-macos-universal.tar.gz` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | With the first release |
-| From source | [Build from source](#build-from-source) | **Available now** |
+| From source | [Build from source](#build-from-source) | **Available** |
 
-- **Homebrew** keeps hippo up to date with `brew upgrade` and installs shell completions and man pages.
-- **npm** needs Node.js 18 or newer. It installs only the program for your Mac and runs nothing during installation.
+**Homebrew** is the easiest way. `brew upgrade` keeps hippo up to date, and shell completions and man pages come with it:
+
+```sh
+brew install thalius-ai/tap/hippo
+hippo login
+```
+
+This first version is not yet signed by Apple; Homebrew and the install script still install it without a warning.
 
 ### Linux
 
@@ -67,15 +73,21 @@ Ubuntu 22.04 or newer, Debian 11 or newer, and any other Linux on x64 or arm64: 
 
 | Way | Command | Status |
 | --- | --- | --- |
+| Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | **Available** |
+| Homebrew | `brew install thalius-ai/tap/hippo` | **Available** |
+| `.deb` file | `sudo apt install ./hippo_<version>_amd64.deb` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | **Available** |
+| Download | `hippo-<version>-linux-x64.tar.gz` or `hippo-<version>-linux-arm64.tar.gz` | **Available** |
 | apt (Ubuntu, Debian) | `sudo apt install hippo`, after adding the repository below | Coming soon |
-| Homebrew | `brew install thalius-ai/tap/hippo` | Coming soon |
 | npm | `npm install -g @thalius/hippo` | Coming soon |
-| Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | With the first release |
-| `.deb` file | `sudo apt install ./hippo_<version>_amd64.deb` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | With the first release |
-| Download | `hippo-<version>-linux-x64.tar.gz` or `hippo-<version>-linux-arm64.tar.gz` | With the first release |
-| From source | [Build from source](#build-from-source) | **Available now** |
+| From source | [Build from source](#build-from-source) | **Available** |
 
-**apt** will be the usual way on Ubuntu and Debian. Add the repository once, then install:
+**The install script** is the quickest way on any Linux:
+
+```sh
+curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh | sh
+```
+
+**apt** will be the usual way on Ubuntu and Debian once the repository is live. Add it once, then install:
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -85,7 +97,7 @@ printf 'Types: deb\nURIs: https://apt.thalius.ai\nSuites: stable\nComponents: ma
 sudo apt update && sudo apt install hippo
 ```
 
-**The install script** suits servers and containers. It checks the download against the published SHA-256 checksums and installs to `~/.local/bin`, without root. `HIPPO_INSTALL_DIR` and `HIPPO_VERSION` pick the folder and the version, for example in a Dockerfile:
+The install script checks the download against the published SHA-256 checksums and installs to `~/.local/bin`, without root. `HIPPO_INSTALL_DIR` and `HIPPO_VERSION` pick the folder and the version, for example in a Dockerfile:
 
 ```dockerfile
 RUN curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \

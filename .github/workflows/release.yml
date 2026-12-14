@@ -133,6 +133,9 @@ jobs:
 
   npm:
     needs: [package, github-release]
+    # Runs once the @thalius npm organisation and its trusted publishers exist
+    # (repository variable NPM_PUBLISH=true).
+    if: vars.NPM_PUBLISH == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
