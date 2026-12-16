@@ -100,9 +100,9 @@ enum Command {
         #[arg(long, short)]
         folder: Option<String>,
     },
-    /// Choose the AI that writes the answers: Anthropic, Gemini, OpenAI or Ollama.
+    /// Choose the AI that writes the answers: Anthropic, Gemini, OpenAI, Vertex AI or Ollama.
     Setup {
-        /// anthropic, gemini, openai or ollama.
+        /// anthropic, gemini, openai, vertex or ollama.
         #[arg(long)]
         provider: Option<String>,
         /// Model name; each provider has a default.

@@ -168,12 +168,17 @@ fn extra_sections() -> Roff {
     item(
         &mut r,
         "HIPPO_AI_PROVIDER, HIPPO_AI_MODEL",
-        "The AI that writes answers (anthropic, gemini, openai or ollama) and its model, instead of hippo setup.",
+        "The AI that writes answers (anthropic, gemini, openai, vertex or ollama) and its model, instead of hippo setup.",
     );
     item(
         &mut r,
         "ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, OLLAMA_HOST",
         "The provider's key, or where Ollama runs.",
+    );
+    item(
+        &mut r,
+        "GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_OAUTH_ACCESS_TOKEN",
+        "For Vertex AI: the Google Cloud project, its region (default global) and, instead of the gcloud sign-in, an access token.",
     );
     item(&mut r, "NO_COLOR", "Turns colours off, as --no-color.");
 

@@ -55,7 +55,7 @@ macOS 12 or newer, on Apple silicon or Intel.
 | Homebrew | `brew install thalius-ai/tap/hippo` | **Available** |
 | Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | **Available** |
 | Download | `hippo-<version>-macos-universal.tar.gz` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | **Available** |
-| npm | `npm install -g @thalius/hippo` | Coming soon |
+| npm | `npm install -g @thalius/hippo` | **Available** |
 | From source | [Build from source](#build-from-source) | **Available** |
 
 **Homebrew** is the easiest way. `brew upgrade` keeps hippo up to date, and shell completions and man pages come with it:
@@ -65,7 +65,7 @@ brew install thalius-ai/tap/hippo
 hippo login
 ```
 
-This first version is not yet signed by Apple; Homebrew and the install script still install it without a warning.
+hippo is signed with a Developer ID and notarized by Apple, so macOS opens it without a warning.
 
 ### Linux
 
@@ -77,8 +77,8 @@ Ubuntu 22.04 or newer, Debian 11 or newer, and any other Linux on x64 or arm64: 
 | Homebrew | `brew install thalius-ai/tap/hippo` | **Available** |
 | `.deb` file | `sudo apt install ./hippo_<version>_amd64.deb` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | **Available** |
 | Download | `hippo-<version>-linux-x64.tar.gz` or `hippo-<version>-linux-arm64.tar.gz` | **Available** |
-| apt (Ubuntu, Debian) | `sudo apt install hippo`, after adding the repository below | Coming soon |
-| npm | `npm install -g @thalius/hippo` | Coming soon |
+| apt (Ubuntu, Debian) | `sudo apt install hippo`, after adding the repository below | **Available** |
+| npm | `npm install -g @thalius/hippo` | **Available** |
 | From source | [Build from source](#build-from-source) | **Available** |
 
 **The install script** is the quickest way on any Linux:
@@ -87,7 +87,7 @@ Ubuntu 22.04 or newer, Debian 11 or newer, and any other Linux on x64 or arm64: 
 curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh | sh
 ```
 
-**apt** will be the usual way on Ubuntu and Debian once the repository is live. Add it once, then install:
+**apt** is the usual way on Ubuntu and Debian, and `apt upgrade` keeps hippo up to date. Add the repository once, then install:
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
