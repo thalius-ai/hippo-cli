@@ -38,7 +38,7 @@ gpg --batch --armor --export "$key" > hippo.asc
 rm -rf "$GNUPGHOME"
 
 if [ "$mode" != "publish" ]; then exit 0; fi
-if [ -z "${R2_ACCOUNT_ID:-}" ] || [ -z "${R2_BUCKET:-}" ]; then
+if [ -z "${R2_ACCOUNT_ID:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ]; then
   echo "R2 secrets not set: signed repository built in $repo, not uploaded."
   exit 0
 fi
