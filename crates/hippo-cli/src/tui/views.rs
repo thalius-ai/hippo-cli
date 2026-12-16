@@ -507,7 +507,7 @@ fn chat(f: &mut Frame, area: Rect, app: &App) {
                 }
                 lines.push(Line::raw(""));
                 lines.push(Line::from(Span::styled(
-                    "Press a to choose Anthropic, Gemini, OpenAI or Ollama and give its key.",
+                    "Press a to choose Anthropic, Gemini, OpenAI, Vertex AI or Ollama.",
                     dim(),
                 )));
             }

@@ -44,6 +44,10 @@ pub enum Error {
 
     #[error("Unexpected answer from Hippocampus: {0}")]
     Decode(String),
+
+    /// The AI that writes chat answers failed; the message names the provider.
+    #[error("{0}")]
+    Ai(String),
 }
 
 impl Error {

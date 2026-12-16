@@ -2,6 +2,8 @@
 //! local Ollama. Hippocampus finds the extracts; the chosen model writes the answer and
 //! cites them as [S1], [S2]… Streams text as it arrives.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -115,6 +117,8 @@ pub struct Settings {
 
 #[derive(Debug, Clone)]
 pub struct AiConfig {
+    /// Set once `check` has reached the provider, so a session checks only once.
+    checked: Arc<AtomicBool>,
     pub provider: Provider,
     pub model: String,
     key: Option<String>,
@@ -210,6 +214,7 @@ impl AiConfig {
             }
         }
         Ok(AiConfig {
+            checked: Arc::default(),
             provider,
             model,
             key,
@@ -243,6 +248,12 @@ pub fn env_key(provider: Provider) -> Option<String> {
 /// The models this key can use (also checks the key; listing models costs nothing).
 /// The provider's default model comes first when it is in the list.
 pub async fn list_models(provider: Provider, set: &Settings) -> Result<Vec<String>> {
+    fetch_models(provider, set)
+        .await
+        .map_err(|e| for_ai(e, provider))
+}
+
+async fn fetch_models(provider: Provider, set: &Settings) -> Result<Vec<String>> {
     let http = llm_http()?;
     let key = set.key.as_deref().unwrap_or_default();
     let ollama_url = set.ollama_url.as_str();
@@ -406,7 +417,71 @@ fn llm_http() -> Result<reqwest::Client> {
 
 /// Streams the answer for `turns` (the last one is the user's question with its extracts).
 /// `on_text` gets each piece of text as it arrives. Returns the whole answer.
-pub async fn answer(
+pub async fn answer(cfg: &AiConfig, turns: &[Turn], on_text: impl FnMut(&str)) -> Result<String> {
+    stream_answer(cfg, turns, on_text)
+        .await
+        .map_err(|e| for_ai(e, cfg.provider))
+}
+
+/// Makes sure the AI answers before anything is spent: the first call reaches the
+/// provider (listing its models is free, and checks the key); later calls with the
+/// same settings return at once. A local Ollama must also have the chosen model.
+pub async fn check(cfg: &AiConfig) -> Result<()> {
+    if cfg.checked.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let set = Settings {
+        key: cfg.key.clone(),
+        ollama_url: cfg.ollama_url.clone(),
+        vertex_project: cfg.vertex_project.clone(),
+        vertex_region: cfg.vertex_region.clone(),
+    };
+    let models = list_models(cfg.provider, &set).await?;
+    if cfg.provider == Provider::Ollama {
+        if models.is_empty() {
+            return Err(Error::InvalidInput(
+                "Ollama has no models yet. Pull one, e.g. `ollama pull llama3.2`.".into(),
+            ));
+        }
+        if !cfg.model.is_empty() && !models.iter().any(|m| ollama_same_model(m, &cfg.model)) {
+            return Err(Error::InvalidInput(format!(
+                "Ollama does not have the model {0}. Run `ollama pull {0}`, or choose another with `hippo setup`.",
+                cfg.model
+            )));
+        }
+    }
+    cfg.checked.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Ollama names a model `name:tag`; a bare name means `name:latest`.
+fn ollama_same_model(listed: &str, chosen: &str) -> bool {
+    let full = |m: &str| {
+        if m.contains(':') {
+            m.to_string()
+        } else {
+            format!("{m}:latest")
+        }
+    };
+    full(listed) == full(chosen)
+}
+
+/// Errors from the AI provider say so, instead of reading like Hippocampus errors.
+fn for_ai(e: Error, provider: Provider) -> Error {
+    let who = provider.label();
+    match e {
+        Error::Network(m) => Error::Ai(format!("Could not reach {who}: {m}")),
+        Error::Decode(m) => Error::Ai(format!("Unexpected answer from {who}: {m}")),
+        Error::Api {
+            status: 200,
+            message,
+        } => Error::Ai(message),
+        Error::Api { status, message } => Error::Ai(format!("{message} (HTTP {status})")),
+        other => other,
+    }
+}
+
+async fn stream_answer(
     cfg: &AiConfig,
     turns: &[Turn],
     mut on_text: impl FnMut(&str),
@@ -899,7 +974,7 @@ async fn ollama(
         .await
         .map_err(|_| {
             Error::Network(format!(
-                "Ollama is not answering at {base}. Start it with `ollama serve`."
+                "nothing answers at {base}. Start it with `ollama serve`."
             ))
         })?;
     if !res.status().is_success() {
@@ -930,7 +1005,7 @@ pub async fn ollama_models(base: &str) -> Result<Vec<String>> {
         .await
         .map_err(|_| {
             Error::Network(format!(
-                "Ollama is not answering at {base}. Start it with `ollama serve`."
+                "nothing answers at {base}. Start it with `ollama serve`."
             ))
         })?
         .json()
@@ -1015,5 +1090,91 @@ mod tests {
         );
         assert!(q.contains("[S1] A (p. 2)\nNinety days."));
         assert!(q.ends_with("Question: Notice?"));
+    }
+
+    fn ollama_cfg(url: &str, model: &str) -> AiConfig {
+        AiConfig {
+            checked: Arc::default(),
+            provider: Provider::Ollama,
+            model: model.into(),
+            key: None,
+            key_source: "none needed",
+            ollama_url: url.into(),
+            vertex_project: String::new(),
+            vertex_region: String::new(),
+        }
+    }
+
+    /// A one-shot local stand-in for Ollama's `GET /api/tags`.
+    async fn fake_ollama(models: &[&str]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = json!({"models": models.iter().map(|m| json!({"name": m})).collect::<Vec<_>>()})
+            .to_string();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(reply.as_bytes()).await;
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn ollama_bare_name_means_latest() {
+        assert!(ollama_same_model("qwen2.5:3b", "qwen2.5:3b"));
+        assert!(ollama_same_model("llama3.2:latest", "llama3.2"));
+        assert!(!ollama_same_model("qwen2.5:0.5b", "qwen2.5:3b"));
+    }
+
+    #[test]
+    fn ai_errors_name_the_provider_not_hippocampus() {
+        let e = for_ai(Error::Network("no connection".into()), Provider::Openai);
+        assert_eq!(e.to_string(), "Could not reach OpenAI: no connection");
+        let e = for_ai(
+            Error::Api {
+                status: 500,
+                message: "OpenAI: overloaded".into(),
+            },
+            Provider::Openai,
+        );
+        assert_eq!(e.to_string(), "OpenAI: overloaded (HTTP 500)");
+        assert!(matches!(
+            for_ai(Error::RateLimited(20), Provider::Openai),
+            Error::RateLimited(20)
+        ));
+    }
+
+    #[tokio::test]
+    async fn check_fails_before_anything_is_spent_when_the_ai_is_down() {
+        // Nothing listens on port 9 (discard) on a test machine.
+        let e = check(&ollama_cfg("http://127.0.0.1:9", "qwen2.5:3b"))
+            .await
+            .unwrap_err();
+        let msg = e.to_string();
+        assert!(msg.starts_with("Could not reach Ollama"), "{msg}");
+        assert!(!msg.contains("Hippocampus"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn check_passes_once_and_is_remembered() {
+        let url = fake_ollama(&["qwen2.5:3b"]).await;
+        let cfg = ollama_cfg(&url, "qwen2.5:3b");
+        check(&cfg).await.unwrap();
+        // The stand-in answered once and is gone; the second check needs no call.
+        check(&cfg).await.unwrap();
+        check(&cfg.clone()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn check_names_a_missing_ollama_model() {
+        let url = fake_ollama(&["llama3.2:latest"]).await;
+        let e = check(&ollama_cfg(&url, "qwen2.5:3b")).await.unwrap_err();
+        assert!(e.to_string().contains("ollama pull qwen2.5:3b"), "{e}");
     }
 }

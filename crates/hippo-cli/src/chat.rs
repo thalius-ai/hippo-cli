@@ -59,7 +59,8 @@ pub fn turns(question: &str, history: &[Exchange], hits: &[Hit]) -> Vec<Turn> {
     t
 }
 
-/// Runs one question: search (reported through `on_hits`), then the streamed answer.
+/// Runs one question: checks that the AI answers (so a failure costs no credits),
+/// then the search (reported through `on_hits`), then the streamed answer.
 pub async fn ask(
     client: &Client,
     cfg: &AiConfig,
@@ -69,6 +70,7 @@ pub async fn ask(
     on_hits: impl FnOnce(&[Hit]),
     on_text: impl FnMut(&str),
 ) -> anyhow::Result<(String, Vec<Hit>)> {
+    ai::check(cfg).await?;
     let req = SearchRequest {
         query: search_query(question, history),
         folder_name: folder,
