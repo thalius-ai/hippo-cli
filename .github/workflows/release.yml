@@ -79,8 +79,8 @@ jobs:
           chmod +x bins/macos-universal/hippo bins/bin-linux-*/hippo
       - name: Sign and notarize (skipped until the Apple secrets exist)
         env:
-          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
-          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_DEVID_KEY: ${{ secrets.APPLE_DEVID_KEY }}
+          APPLE_DEVID_CERT: ${{ secrets.APPLE_DEVID_CERT }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
