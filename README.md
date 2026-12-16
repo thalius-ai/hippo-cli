@@ -55,7 +55,7 @@ macOS 12 or newer, on Apple silicon or Intel.
 | Homebrew | `brew install thalius-ai/tap/hippo` | **Available** |
 | Install script | `curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/install.sh \| sh` | **Available** |
 | Download | `hippo-<version>-macos-universal.tar.gz` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | **Available** |
-| npm | `npm install -g @thalius/hippo` | **Available** |
+| npm | `npm install -g @thalius/hippo` | Coming soon |
 | From source | [Build from source](#build-from-source) | **Available** |
 
 **Homebrew** is the easiest way. `brew upgrade` keeps hippo up to date, and shell completions and man pages come with it:
@@ -78,7 +78,7 @@ Ubuntu 22.04 or newer, Debian 11 or newer, and any other Linux on x64 or arm64: 
 | `.deb` file | `sudo apt install ./hippo_<version>_amd64.deb` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | **Available** |
 | Download | `hippo-<version>-linux-x64.tar.gz` or `hippo-<version>-linux-arm64.tar.gz` | **Available** |
 | apt (Ubuntu, Debian) | `sudo apt install hippo`, after adding the repository below | **Available** |
-| npm | `npm install -g @thalius/hippo` | **Available** |
+| npm | `npm install -g @thalius/hippo` | Coming soon |
 | From source | [Build from source](#build-from-source) | **Available** |
 
 **The install script** is the quickest way on any Linux:
