@@ -38,7 +38,7 @@
 - **Search by meaning**, in any language, and get the exact extract with its document, section and page.
 - **Import** files or whole folders, with progress for each file.
 - **Browse** your folders with the arrow keys and read the summary Hippocampus keeps for each, with the questions it can answer.
-- **Automate**: `--json` output, stable exit codes and API-client sign-in for CI jobs.
+- **Automate**: `--json` output and stable exit codes, for scripts, cron jobs and CI.
 
 ---
 
@@ -169,19 +169,21 @@ hippo cli                                     # the full-screen app
 hippo login
 ```
 
-hippo shows a short code and opens your browser. Sign in to Hippocampus, check that the code matches and approve. That's all: hippo keeps the sign-in and renews it by itself.
+hippo prints a link and a short code, and opens your browser where it can. Sign in to Hippocampus, check that the page shows the same code and approve. That's all: hippo keeps the sign-in and renews it by itself, so you sign in once per computer.
 
 | Where you are | What happens |
 | --- | --- |
 | Mac | The browser opens by itself. |
 | Linux desktop | The browser opens by itself. |
-| SSH session, server, container | hippo prints the address and the code. Open the address on any device, your phone included, and enter the code. |
-| CI job | Sign in as an API client instead; see [Scripts and automation](#scripts-and-automation). |
+| SSH session, server, container, WSL | Open the link hippo prints on any device, your laptop or phone included, sign in and approve. |
+| CI job | Nobody is there to approve. Use an API client; see [CI jobs](#ci-jobs-sign-in-as-an-api-client). |
 
-The connection appears in Hippocampus under **Connect to your AI**, where you can remove it at any time. On the computer itself:
+`hippo login --no-browser` never opens a browser and only prints the link and the code.
+
+The connection appears in Hippocampus under **Connect to your AI** → **Connected apps**, where you can revoke it at any time. On the computer itself:
 
 ```sh
-hippo status    # who you are signed in as, plan and credits
+hippo status    # sign-in, plan and credits
 hippo logout    # sign out and revoke this computer's access
 ```
 
@@ -194,6 +196,23 @@ hippo login --profile work
 hippo --profile work search "quarterly targets"
 export HIPPO_PROFILE=work                     # or for the whole shell session
 ```
+
+### On a server or in a cron job
+
+Sign in once on the machine itself, over SSH. You approve on your laptop or phone.
+
+1. Connect to the machine as the user that will run the job.
+2. Run `hippo login`. It prints a link and a code.
+3. Open the link on your laptop or phone, sign in, check the code and approve.
+4. Run `hippo status`. It shows `signed in (renews by itself)`.
+
+Jobs that run as this user now use this sign-in. For example, a crontab line that imports a folder of reports every morning at 6:
+
+```sh
+0 6 * * * /usr/bin/hippo ingest /srv/reports --recursive --folder Reports >> "$HOME/hippo.log" 2>&1
+```
+
+Cron does not read your shell's `PATH`, so give hippo's full path: `command -v hippo` shows it. If a job ends with exit code 3, the sign-in has ended (for example, it was revoked under **Connected apps**): run `hippo login` on the machine again.
 
 ---
 
@@ -350,17 +369,25 @@ Without a terminal, colours and spinners switch off by themselves. `NO_COLOR=1` 
 | 7 | Too many requests; try again shortly |
 | 8 | No connection to Hippocampus |
 
-### Sign-in for CI jobs and servers
+### CI jobs: sign in as an API client
 
-Create an API client in Hippocampus under **Settings → API clients**, then give hippo its id and secret:
+On a CI runner nobody can approve a sign-in. Use an API client instead: a program with its own id and secret, not a person. It reads only the folders shared with it, and its searches and imports use the workspace's credits.
+
+1. In Hippocampus, open **Settings** → **Workspace** → **API clients**. You see it if you are the workspace's owner or an administrator, and the workspace's plan includes API access.
+2. Create a client: give it a name and choose **Read** or **Read and import** (needed for `hippo ingest`). Copy the client id and secret. The secret is shown only once.
+3. Share each folder the job needs: open the folder, choose **Share**, and pick the client under **Share with an API client**. **Viewer** lets it read; **Editor** also lets it import. A new client can read nothing until you share a folder with it.
+4. Give hippo the id and secret:
 
 ```sh
 export HIPPO_CLIENT_ID=...
 export HIPPO_CLIENT_SECRET=...
-hippo ls
+hippo status    # shows "API client from HIPPO_CLIENT_ID"
+hippo ls        # the folders shared with the client
 ```
 
-A GitHub Actions job that keeps a repository's docs in Hippocampus:
+When both are set, hippo uses the API client instead of `hippo login`. Each hippo command gets a new token, and a client gets at most 30 tokens an hour, so keep a job under 30 hippo commands an hour.
+
+A GitHub Actions job that keeps a repository's docs in a folder shared with the client as Editor:
 
 ```yaml
 - name: Send the docs to Hippocampus
@@ -376,7 +403,7 @@ A GitHub Actions job that keeps a repository's docs in Hippocampus:
 
 | Variable | Does |
 | --- | --- |
-| `HIPPO_CLIENT_ID`, `HIPPO_CLIENT_SECRET` | Sign in as an API client |
+| `HIPPO_CLIENT_ID`, `HIPPO_CLIENT_SECRET` | Sign in as an API client; see [CI jobs](#ci-jobs-sign-in-as-an-api-client) |
 | `HIPPO_TOKEN` | Use this access token instead of `hippo login` |
 | `HIPPO_PROFILE` | Sign-in profile, as `--profile` |
 | `HIPPO_TOKEN_STORE=file` | On macOS, keep the sign-in in a file instead of the Keychain |
@@ -430,9 +457,10 @@ Run `hippo logout` first if you also want to revoke this computer's access. Sett
 
 | You see | Do this |
 | --- | --- |
-| `Not signed in. Run hippo login first.` | Run `hippo login`. With `--profile`, sign in to that profile. |
-| `Your sign-in has expired or was revoked.` | The connection was removed in Hippocampus or not used for a long time. Run `hippo login` again. |
-| The browser doesn't open at sign-in | Open the address hippo prints on any device and enter the code. |
+| ``Not signed in. Run `hippo login` first.`` | Run `hippo login`. With `--profile`, sign in to that profile. On a server, sign in as the user that runs the job. |
+| `Your sign-in has expired or was revoked.` | The connection was revoked under **Connect to your AI** → **Connected apps**, or Hippocampus ended the sign-in. Run `hippo login` again. |
+| The browser doesn't open at sign-in | Open the link hippo prints on any device, check the code and approve. |
+| `Sign-in failed: Client authentication failed.` | `HIPPO_CLIENT_ID` or `HIPPO_CLIENT_SECRET` is wrong, or the API client was deleted. Check both, or make a new secret with **Rotate secret** under **Settings** → **Workspace** → **API clients**. |
 | `Not enough credits` | `hippo credits` shows what is left and when it renews. Add credits in Hippocampus under Billing. |
 | `skipped: type not accepted` | Convert the file to PDF, Word, PowerPoint, Excel, Markdown or text. |
 | `no original PDF for this document` | Text and Markdown imports keep no PDF. |
