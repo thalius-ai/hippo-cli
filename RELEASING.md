@@ -13,7 +13,7 @@ The owner's checklist: what to set up once so a release reaches every channel, a
 | 5 | npm organisation `thalius` and trusted publishers for 5 packages | npmjs.com | `npm install -g @thalius/hippo` | ☐ |
 | 6 | Apt signing key, private key in secret `APT_GPG_KEY` | GitHub secrets | apt repository | ☑ (fingerprint 9FBB A06D 114D 2A1C 5452 072F 618E FAB6 C7CE CEC8) |
 | 7 | R2 bucket served at `apt.thalius.ai`, API token in secrets | Cloudflare | apt repository | Bucket `hippo-apt`, domain, `R2_ACCOUNT_ID`, `APT_R2_BUCKET` ☑ · token ☐ |
-| 8 | Apple Developer Program for Thalius AI AB, Developer ID certificate and notarization password in secrets | developer.apple.com | Signed macOS downloads, no Gatekeeper warning | ☐ |
+| 8 | Developer ID certificate (personal account for now) and notarization password in secrets | developer.apple.com | Signed macOS downloads, no Gatekeeper warning | Key, team, Apple ID ☑ · certificate, app password ☐ |
 
 The release workflow skips any channel whose secrets are missing and says so, so a release can go out before every item is ticked.
 
@@ -57,18 +57,17 @@ Keep an offline copy of the secret key in the company password manager. Losing i
 
 ### 8. Apple signing and notarization
 
-Needs a paid Apple Developer Program membership for the company (yearly fee, D-U-N-S number).
+Signed with the Developer ID Application certificate of Maksym Moneta's Apple Developer account (team `8LV55TY28E`), valid until January 2028. The private key was made on the devbox and never left it except as a GitHub secret; a backup is in `/config/.staging/apple-devid/` (move it to the password manager).
 
-1. On a Mac, Keychain Access → Certificate Assistant → Request a Certificate From a Certificate Authority, saved to disk.
-2. developer.apple.com → Certificates → **Developer ID Application** → upload the request, download the certificate, open it.
-3. In Keychain Access, export the certificate with its private key as `hippo.p12` with a strong password.
-4. appleid.apple.com → Sign-In and Security → App-Specific Passwords → create one named "hippo notarization".
-5. Secrets in hippo-cli:
-   - `APPLE_CERT_P12`: `base64 -i hippo.p12 | pbcopy`, then paste;
-   - `APPLE_CERT_PASSWORD`: the export password;
-   - `APPLE_TEAM_ID`: the 10-character team id from developer.apple.com → Membership;
-   - `APPLE_ID`: the Apple ID e-mail of the account;
-   - `APPLE_APP_PASSWORD`: the app-specific password.
+| Secret | Holds | Set |
+| --- | --- | --- |
+| `APPLE_DEVID_KEY` | The private key (PEM) | ☑ |
+| `APPLE_TEAM_ID` | `8LV55TY28E` | ☑ |
+| `APPLE_ID` | The Apple ID e-mail of the account | ☑ |
+| `APPLE_DEVID_CERT` | The certificate from Apple, base64: `base64 -i ~/Downloads/developerID_application.cer \| gh secret set APPLE_DEVID_CERT -R thalius-ai/hippo-cli` | ☐ |
+| `APPLE_APP_PASSWORD` | An app-specific password from account.apple.com → Sign-In and Security, named "hippo notarization": `gh secret set APPLE_APP_PASSWORD -R thalius-ai/hippo-cli` and paste it | ☐ |
+
+Without `APPLE_DEVID_CERT` the build stays unsigned; without `APPLE_APP_PASSWORD` it is signed but not notarized.
 
 ## 2. Cut a release
 
