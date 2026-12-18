@@ -57,16 +57,19 @@ cat > "$main/package.json" <<EOF
   "files": ["bin/hippo.js", "man", "README.md", "LICENSE"],
   "man": [${man_list}],
   "engines": { "node": ">=18" },
+  "os": ["darwin", "linux"],
   "optionalDependencies": { ${optional%,} }
 }
 EOF
 
 if [ "$mode" = "publish" ]; then
   # Trusted publishing (OIDC): the workflow's id-token proves where it ran; no npm token is stored.
+  # Staged: each version waits on npmjs.com until a maintainer approves it with 2FA
+  # (the trusted publishers allow `npm stage publish` only). Platform packages first.
   for p in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
-    (cd "$out/hippo-$p" && npm publish --provenance --access public)
+    (cd "$out/hippo-$p" && npm stage publish --provenance --access public)
   done
-  (cd "$main" && npm publish --provenance --access public)
+  (cd "$main" && npm stage publish --provenance --access public)
 else
   for d in "$out"/*/; do (cd "$d" && npm pack --dry-run >/dev/null); done
   echo "npm packages built in $out (not published)."
