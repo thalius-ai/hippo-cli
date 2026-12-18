@@ -106,7 +106,29 @@ RUN curl -fsSL https://github.com/thalius-ai/hippo-cli/releases/latest/download/
 
 ### Windows
 
-A Windows version is planned. Until then, run hippo in [WSL](https://learn.microsoft.com/windows/wsl/install), the Windows Subsystem for Linux. In PowerShell:
+Windows 10 or 11, on x64.
+
+| Way | Command | Status |
+| --- | --- | --- |
+| Scoop | `scoop bucket add thalius https://github.com/thalius-ai/scoop-bucket` then `scoop install thalius/hippo` | Coming with the next release |
+| winget | `winget install Thalius.Hippo` | Coming with the next release |
+| Download | `hippo-<version>-windows-x64.zip` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | Coming with the next release |
+| WSL | Run the Linux version in [WSL](https://learn.microsoft.com/windows/wsl/install), the Windows Subsystem for Linux | **Available** |
+| From source | [Build from source](#build-from-source) | **Available** |
+
+**The download** is one program, `hippo.exe`. Unzip it and put `hippo.exe` in a folder on your `PATH`. For example, in PowerShell:
+
+```powershell
+Expand-Archive hippo-<version>-windows-x64.zip -DestinationPath $env:LOCALAPPDATA\hippo
+$dir = "$env:LOCALAPPDATA\hippo\hippo-<version>-windows-x64"
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+Then open a new PowerShell window and run `hippo login`. To update, unzip the new version over the old one.
+
+The download is not code-signed yet, so Windows SmartScreen may warn the first time you run it. Check it against `SHA256SUMS` first; see [Check a download](#check-a-download).
+
+**WSL** works today. In PowerShell:
 
 ```powershell
 wsl --install -d Ubuntu
@@ -116,14 +138,14 @@ Then open Ubuntu and follow the [Linux](#linux) instructions.
 
 ### Build from source
 
-Works today on macOS and Linux. Install Rust from [rustup.rs](https://rustup.rs), then:
+Works on macOS, Linux and Windows. Install Rust from [rustup.rs](https://rustup.rs) (on Windows it also installs the Visual Studio C++ build tools it needs), then:
 
 ```sh
 cargo install --locked --git https://github.com/thalius-ai/hippo-cli hippo-cli
 hippo --version
 ```
 
-`hippo` lands in `~/.cargo/bin`. For the man pages and shell completions, see [Help](#help) and [Shell completions](#shell-completions).
+`hippo` lands in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin` on Windows). For the man pages and shell completions, see [Help](#help) and [Shell completions](#shell-completions).
 
 ### Check a download
 
@@ -133,6 +155,8 @@ Every release carries `SHA256SUMS` and build attestations, so you can confirm a 
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify hippo-<version>-linux-x64.tar.gz --repo thalius-ai/hippo-cli
 ```
+
+On Windows, `Get-FileHash hippo-<version>-windows-x64.zip` in PowerShell prints the SHA-256 to compare with the line in `SHA256SUMS`.
 
 ### More package catalogues
 
@@ -146,7 +170,6 @@ Planned, so hippo can be installed with each system's own tools:
 | Fedora COPR | `sudo dnf copr enable thalius/hippo && sudo dnf install hippo` |
 | Arch User Repository | `yay -S hippo-bin` |
 | Nix | `nix profile install nixpkgs#hippo` |
-| winget, Scoop | With the Windows version |
 
 ---
 
@@ -175,6 +198,7 @@ hippo prints a link and a short code, and opens your browser where it can. Sign 
 | --- | --- |
 | Mac | The browser opens by itself. |
 | Linux desktop | The browser opens by itself. |
+| Windows | The browser opens by itself. |
 | SSH session, server, container, WSL | Open the link hippo prints on any device, your laptop or phone included, sign in and approve. |
 | CI job | Nobody is there to approve. Use an API client; see [CI jobs](#ci-jobs-sign-in-as-an-api-client). |
 
@@ -187,7 +211,7 @@ hippo status    # sign-in, plan and credits
 hippo logout    # sign out and revoke this computer's access
 ```
 
-**Where the sign-in is kept:** in the macOS Keychain on a Mac. On Linux, in `~/.config/hippo/`, in a file only your user can read. hippo never prints or logs it.
+**Where the sign-in is kept:** in the macOS Keychain on a Mac. On Linux, in `~/.config/hippo/`, in a file only your user can read. On Windows, in `%LOCALAPPDATA%\thalius\hippo\data\`, in the local part of your user profile: only you, Windows itself (SYSTEM) and the computer's administrators can read it, and it never roams to other computers. hippo never prints or logs it.
 
 **Several accounts or workspaces:** give each its own profile.
 
@@ -245,7 +269,7 @@ The key is checked right away by listing the models it can use, which costs noth
 | Google Cloud Vertex AI: Claude or Gemini in your Google Cloud project | none: uses your `gcloud` sign-in (`gcloud auth application-default login`, or a service account) | `claude-opus-5-5` |
 | Ollama, on your computer | none | the first model you pulled |
 
-`hippo setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Vertex AI they stay in your Google Cloud project, and with Ollama on your computer. For Claude on Vertex AI, enable the model in the project's Model Garden first.
+`hippo setup` keeps the key in the macOS Keychain on a Mac and in a file only you can read on Linux and Windows. Each question costs one Hippocampus search plus what your AI provider charges. The extracts from your documents go to the provider you choose; with Vertex AI they stay in your Google Cloud project, and with Ollama on your computer. For Claude on Vertex AI, enable the model in the project's Model Garden first.
 
 ### Search
 
@@ -436,6 +460,7 @@ Homebrew and apt install them for you. After npm, the install script or a downlo
 | zsh | `~/.zshrc` | `source <(hippo completions zsh)` |
 | bash | `~/.bashrc` | `source <(hippo completions bash)` |
 | fish | `~/.config/fish/config.fish` | `hippo completions fish \| source` |
+| PowerShell | `$PROFILE` | `hippo completions powershell \| Out-String \| Invoke-Expression` |
 
 ---
 
@@ -448,8 +473,11 @@ Homebrew and apt install them for you. After npm, the install script or a downlo
 | npm | `npm update -g @thalius/hippo` | `npm uninstall -g @thalius/hippo` |
 | Install script | Run the script again | `rm ~/.local/bin/hippo` |
 | From source | Run the `cargo install` line again | `cargo uninstall hippo-cli` |
+| Scoop | `scoop update hippo` | `scoop uninstall hippo` |
+| winget | `winget upgrade Thalius.Hippo` | `winget uninstall Thalius.Hippo` |
+| Windows download | Unzip the new version over the old one | Delete the folder with `hippo.exe` and take it off your `PATH` |
 
-Run `hippo logout` first if you also want to revoke this computer's access. Settings live in `~/.config/hippo/` on Linux and `~/Library/Application Support/ai.thalius.hippo/` on macOS.
+Run `hippo logout` first if you also want to revoke this computer's access. Settings live in `~/.config/hippo/` on Linux, `~/Library/Application Support/ai.thalius.hippo/` on macOS and `%APPDATA%\thalius\hippo\config\` on Windows, where the sign-in is in `%LOCALAPPDATA%\thalius\hippo\data\`.
 
 ---
 
@@ -466,6 +494,7 @@ Run `hippo logout` first if you also want to revoke this computer's access. Sett
 | `no original PDF for this document` | Text and Markdown imports keep no PDF. |
 | `Could not reach Hippocampus` | Check the connection. Behind a company proxy, set `HTTPS_PROXY`. |
 | `command not found: hippo` after the install script | Add `~/.local/bin` to your `PATH`, as the script suggests. |
+| `hippo` is not recognized, on Windows | Put the folder with `hippo.exe` on your `PATH`, then open a new PowerShell window. |
 | Odd characters in `hippo cli` | Use a terminal with UTF-8 and a font that has box-drawing characters (any modern terminal does). |
 
 Still stuck? Write to [support@thalius.ai](mailto:support@thalius.ai) or [open an issue](https://github.com/thalius-ai/hippo-cli/issues) with the command you ran and what it printed. Leave out anything private.

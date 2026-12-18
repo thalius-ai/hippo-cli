@@ -147,7 +147,10 @@ pub async fn run(client: Client) -> anyhow::Result<()> {
     let ai = AiConfig::load().await.map_err(|e| e.to_string());
     let (tx, rx) = unbounded_channel();
     let accepted = model::accepted_types(&plan);
-    let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let start = std::env::current_dir()
+        .ok()
+        .or_else(files::home_dir)
+        .unwrap_or_else(|| PathBuf::from("/"));
     let mut app = App {
         tab: Tab::Chat,
         editing: true,
@@ -1119,8 +1122,8 @@ impl App {
                     KeyCode::Char(' ') => self.picker.toggle(),
                     KeyCode::Char('a') => self.picker.toggle_all(),
                     KeyCode::Char('~') => {
-                        if let Some(h) = std::env::var_os("HOME") {
-                            self.picker.go(PathBuf::from(h), &acc);
+                        if let Some(h) = files::home_dir() {
+                            self.picker.go(h, &acc);
                         }
                     }
                     KeyCode::Char('f') | KeyCode::Tab => self.editing = true,

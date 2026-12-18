@@ -14,9 +14,13 @@ env:
 jobs:
   check:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -24,6 +28,22 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Smoke test hippo.exe without a sign-in
+        if: runner.os == 'Windows'
+        run: |
+          export HIPPO_CONFIG_DIR="$RUNNER_TEMP/hippo-config"
+          cargo build --locked
+          hippo=target/debug/hippo.exe
+          "$hippo" --version
+          "$hippo" --help > /dev/null
+          "$hippo" status | grep 'not signed in'
+          "$hippo" completions powershell | grep -q Register-ArgumentCompleter
+          # Commands that need the sign-in stop with exit code 3.
+          set +e
+          out="$("$hippo" ls 2>&1)"; code=$?
+          set -e
+          echo "hippo ls: exit $code, $out"
+          [ "$code" -eq 3 ] && grep -q 'Not signed in' <<<"$out"
       - if: runner.os == 'Linux'
         run: |
           cargo install --locked cargo-deny@0.21.0

@@ -1,5 +1,8 @@
 //! Token storage: the macOS Keychain on macOS; elsewhere, and when the Keychain
-//! is unavailable, a 0600 file in a 0700 config directory.
+//! is unavailable, a file only the user can read (see `config::secrets_dir`).
+//! On Linux the file is 0600 in a 0700 directory. On Windows it sits in the local,
+//! non-roaming profile (%LOCALAPPDATA%\thalius\hippo\data), whose default permissions
+//! let only that user, SYSTEM and Administrators read it; hippo does not change them.
 //! `HIPPO_TOKEN_STORE=file` forces the file.
 
 use std::path::Path;
@@ -7,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::config_dir;
+use crate::config::secrets_dir;
 use crate::error::{Error, Result};
 
 #[cfg(target_os = "macos")]
@@ -114,7 +117,7 @@ impl TokenStore {
                 }
             })
             .collect();
-        Ok(config_dir()?.join(format!("{}-{safe}.json", self.prefix)))
+        Ok(secrets_dir()?.join(format!("{}-{safe}.json", self.prefix)))
     }
 
     pub async fn load_raw(&self) -> Result<Option<String>> {
@@ -211,7 +214,8 @@ fn keyring_delete(_: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// Writes a file only the current user can read (0600, directory 0700).
+/// Writes a file only the current user can read: 0600 in a 0700 directory on Unix.
+/// On Windows the file inherits the permissions of its folder in the user's profile.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -269,6 +273,40 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The file store (Windows and Linux) writes the sign-in under HIPPO_CONFIG_DIR,
+    /// reads it back, replaces it and deletes it.
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn file_store_round_trip() {
+        let dir = std::env::temp_dir().join(format!("hippo-store-{}", std::process::id()));
+        // SAFETY: the only test in this crate that touches the environment.
+        unsafe { std::env::set_var("HIPPO_CONFIG_DIR", &dir) };
+        let store = TokenStore::new("default@example.com");
+        assert!(store.load().await.unwrap().is_none());
+        let mut t = Tokens {
+            access_token: "a1".into(),
+            refresh_token: Some("r1".into()),
+            expires_at: 10,
+            scope: Some("read ingest".into()),
+            client_id: "c".into(),
+            issuer: "https://example.com".into(),
+            resource: "https://example.com/api/v1".into(),
+        };
+        assert_eq!(store.save(&t).await.unwrap(), Backend::File);
+        let path = dir.join("tokens-default_example.com.json");
+        assert!(path.is_file(), "{} missing", path.display());
+        assert_eq!(store.load().await.unwrap().unwrap().access_token, "a1");
+        // Saving again replaces the file (rename over an existing file on Windows).
+        t.access_token = "a2".into();
+        store.save(&t).await.unwrap();
+        assert_eq!(store.load().await.unwrap().unwrap().access_token, "a2");
+        assert!(!dir.join("tokens-default_example.com.tmp").exists());
+        store.delete().await.unwrap();
+        assert!(!path.exists());
+        unsafe { std::env::remove_var("HIPPO_CONFIG_DIR") };
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

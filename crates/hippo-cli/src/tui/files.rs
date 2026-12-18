@@ -1,5 +1,6 @@
 //! The local file picker of the Import view: move with the arrows, → into a folder,
 //! ← back up, Space to mark, Enter to import what is marked.
+//! On Windows, ← at the top of a drive lists "This PC": your home folder, OneDrive and every drive.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,11 @@ impl Picker {
     pub fn load(&mut self, accepted: &[String]) {
         self.error = None;
         self.entries.clear();
+        if self.dir.as_os_str().is_empty() {
+            self.entries = places();
+            self.sel = self.sel.min(self.entries.len().saturating_sub(1));
+            return;
+        }
         match std::fs::read_dir(&self.dir) {
             Ok(rd) => {
                 for e in rd.flatten() {
@@ -91,8 +97,11 @@ impl Picker {
 
     /// Up to the parent folder, keeping the folder we came from highlighted.
     pub fn back(&mut self, accepted: &[String]) {
-        let Some(parent) = self.dir.parent().map(Path::to_path_buf) else {
-            return;
+        let parent = match self.dir.parent() {
+            Some(p) => p.to_path_buf(),
+            // Above a drive on Windows: "This PC", the list of places.
+            None if cfg!(windows) && !self.dir.as_os_str().is_empty() => PathBuf::new(),
+            None => return,
         };
         let came_from = std::mem::replace(&mut self.dir, parent);
         self.sel = 0;
@@ -151,17 +160,67 @@ impl Picker {
     }
 }
 
+/// The person's home folder: $HOME on macOS and Linux, %USERPROFILE% on Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
+}
+
 pub fn home_short(p: &Path) -> String {
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if p.as_os_str().is_empty() {
+        return "This PC".into();
+    }
+    if let Some(home) = home_dir() {
         if let Ok(rest) = p.strip_prefix(&home) {
             return if rest.as_os_str().is_empty() {
                 "~".into()
             } else {
-                format!("~/{}", rest.display())
+                Path::new("~").join(rest).display().to_string()
             };
         }
     }
     p.display().to_string()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn place(name: String, path: PathBuf) -> FsEntry {
+    FsEntry {
+        name,
+        path,
+        is_dir: true,
+        accepted: true,
+    }
+}
+
+/// "This PC" on Windows: the home folder, OneDrive if it is set up, and every drive letter.
+#[cfg(windows)]
+fn places() -> Vec<FsEntry> {
+    let mut out = Vec::new();
+    if let Some(home) = home_dir() {
+        out.push(place("Home".into(), home));
+    }
+    if let Some(od) = std::env::var_os("OneDrive").map(PathBuf::from) {
+        if od.is_dir() {
+            out.push(place("OneDrive".into(), od));
+        }
+    }
+    // GetLogicalDrives only reads the drive list: no disk is touched, so an empty
+    // card reader or DVD drive neither stalls nor raises a "no disk" dialog.
+    // SAFETY: takes no arguments and only returns a bit mask.
+    let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    for (i, letter) in ('A'..='Z').enumerate() {
+        if mask & (1 << i) != 0 {
+            out.push(place(
+                format!("{letter}:"),
+                PathBuf::from(format!("{letter}:\\")),
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn places() -> Vec<FsEntry> {
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -192,5 +251,39 @@ mod tests {
         p.toggle_all();
         assert_eq!(p.chosen(), vec![dir.join("a.pdf")]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn home_is_shortened() {
+        let home = home_dir().expect("a home folder");
+        assert_eq!(home_short(&home), "~");
+        assert_eq!(
+            home_short(&home.join("Documents")),
+            Path::new("~").join("Documents").display().to_string()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_pc_lists_home_and_drives() {
+        let acc = vec!["pdf".to_string()];
+        let mut p = Picker::new(PathBuf::from("C:\\"), &acc);
+        p.back(&acc);
+        assert!(p.dir.as_os_str().is_empty());
+        assert_eq!(home_short(&p.dir), "This PC");
+        assert!(p.entries.iter().any(|e| e.name == "Home"));
+        // The drive we came from stays highlighted, and → goes back into it.
+        assert_eq!(p.selected().unwrap().name, "C:");
+        assert!(p.enter(&acc));
+        assert_eq!(p.dir, PathBuf::from("C:\\"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn root_stays_put_off_windows() {
+        let acc = vec!["pdf".to_string()];
+        let mut p = Picker::new(PathBuf::from("/"), &acc);
+        p.back(&acc);
+        assert_eq!(p.dir, PathBuf::from("/"));
     }
 }

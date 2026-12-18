@@ -27,7 +27,7 @@ Every new crate needs a reason in the PR: its job, licence, maintainer and downl
 
 ## Pull requests
 
-Branch from `main` and open a PR. CI runs format, lint, tests and the dependency audit on Linux and macOS. Changes to output or the full-screen app need a screenshot in the PR.
+Branch from `main` and open a PR. CI runs format, lint and tests on Linux, macOS and Windows, and the dependency audit on Linux. Changes to output or the full-screen app need a screenshot in the PR.
 
 ## Releasing
 

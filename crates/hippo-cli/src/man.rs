@@ -158,7 +158,7 @@ fn extra_sections() -> Roff {
     item(
         &mut r,
         "HIPPO_CONFIG_DIR",
-        "Where hippo keeps its settings and, on Linux, the sign-in.",
+        "Where hippo keeps its settings and, on Linux and Windows, the sign-in.",
     );
     item(
         &mut r,
@@ -185,8 +185,13 @@ fn extra_sections() -> Roff {
     section(&mut r, "FILES");
     item(
         &mut r,
-        "~/.config/hippo/ (Linux), ~/Library/Application Support/ai.thalius.hippo/ (macOS)",
-        "Settings (config.json) and, on Linux, the sign-in (tokens-<profile>@<host>.json, readable only by you).",
+        "~/.config/hippo/ (Linux), ~/Library/Application Support/ai.thalius.hippo/ (macOS), %APPDATA%\\thalius\\hippo\\config\\ (Windows)",
+        "Settings (config.json) and, on Linux, the sign-in (tokens-<profile>_<host>.json, readable only by you).",
+    );
+    item(
+        &mut r,
+        "%LOCALAPPDATA%\\thalius\\hippo\\data\\ (Windows)",
+        "The sign-in on Windows (tokens-<profile>_<host>.json), in the local profile that only you can read and that never roams to other computers.",
     );
     item(
         &mut r,

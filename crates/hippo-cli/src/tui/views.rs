@@ -358,7 +358,7 @@ fn setup(f: &mut Frame, area: Rect, app: &App, step: &Setup) {
             }
             lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
-                "The key is kept in the macOS Keychain (or a file only you can read on Linux) and sent only to the provider.",
+                "The key is kept in the macOS Keychain (or a file only you can read on Linux and Windows) and sent only to the provider.",
                 dim(),
             )));
         }

@@ -32,7 +32,7 @@ Environment:
 /// It signs in as you, sees exactly what you can see in the web app, and works the same in scripts
 /// (--json, stable exit codes) and in the full-screen app, hippo cli.
 #[derive(Parser)]
-#[command(name = "hippo", version, about, after_help = AFTER_HELP, propagate_version = true)]
+#[command(name = "hippo", bin_name = "hippo", version, about, after_help = AFTER_HELP, propagate_version = true)]
 struct Cli {
     /// Print machine-readable JSON instead of text.
     #[arg(long, global = true)]
@@ -181,6 +181,12 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+    // Windows 10 consoles show colours only once virtual-terminal processing is on;
+    // where it cannot be turned on, print plain text instead of escape codes.
+    #[cfg(windows)]
+    if !ratatui::crossterm::ansi_support::supports_ansi() {
+        owo_colors::set_override(false);
     }
     let cli = Cli::parse();
     if cli.no_color {
