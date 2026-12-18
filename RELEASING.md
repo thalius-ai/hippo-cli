@@ -15,6 +15,8 @@ The owner's checklist: what to set up once so a release reaches every channel, a
 | 7 | R2 bucket served at `apt.thalius.ai`, API token in secrets | Cloudflare | apt repository | Bucket `hippo-apt`, domain, `R2_ACCOUNT_ID`, `APT_R2_BUCKET` ☑ · token ☐ |
 | 8 | Developer ID certificate (personal account for now) and notarization password in secrets | developer.apple.com | Signed macOS downloads, no Gatekeeper warning | Key, team, Apple ID ☑ · certificate, app password ☐ |
 | 9 | Windows code-signing certificate (not set up; the Windows zip ships unsigned) | A certificate authority or Azure Trusted Signing | Signed `hippo.exe`, fewer SmartScreen warnings | ☐ |
+| 10 | Repository `thalius-ai/scoop-bucket` + deploy key with write access, private key in secret `SCOOP_BUCKET_SSH_KEY` | GitHub | `scoop install thalius/hippo` | ☑ |
+| 11 | First winget submission, by hand (see below) | microsoft/winget-pkgs | `winget install Thalius.Hippo` | ☐ |
 
 The release workflow skips any channel whose secrets are missing and says so, so a release can go out before every item is ticked.
 
@@ -70,6 +72,24 @@ Signed with the Developer ID Application certificate of Maksym Moneta's Apple De
 
 Without `APPLE_DEVID_CERT` the build stays unsigned; without `APPLE_APP_PASSWORD` it is signed but not notarized.
 
+### 10. Scoop bucket
+
+Set up on 18 Dec 2026 like the Homebrew tap: public repository `thalius-ai/scoop-bucket` (MIT), a write deploy key "hippo-cli release workflow", its private key in secret `SCOOP_BUCKET_SSH_KEY`. After each release the `scoop` job writes `bucket/hippo.json` there. Without the secret the job prints the manifest and pushes nothing.
+
+### 11. winget, first submission
+
+Each release carries `winget-manifests-<version>.zip` with the three manifests for `Thalius.Hippo`, in the folder layout of [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). Nothing submits them automatically: that needs a GitHub token with access to a fork of winget-pkgs, which does not exist. For the first release with a Windows build, on a Windows computer:
+
+```powershell
+winget install Microsoft.WingetCreate
+Expand-Archive winget-manifests-<version>.zip -DestinationPath winget
+winget validate --manifest winget\manifests\t\Thalius\Hippo\<version>
+winget install --manifest winget\manifests\t\Thalius\Hippo\<version>   # needs "winget settings --enable LocalManifestFiles" as admin
+wingetcreate submit winget\manifests\t\Thalius\Hippo\<version>        # opens the PR to microsoft/winget-pkgs; signs in to GitHub
+```
+
+Or copy the folder into a fork of winget-pkgs and open the PR by hand. Microsoft's checks and review take a few days. Later versions: `wingetcreate update Thalius.Hippo --version <version> --urls <zip url> --submit`, or the same steps.
+
 ## 2. Cut a release
 
 1. Set `version` in the root `Cargo.toml` (for example `0.1.0`), run `cargo build` so `Cargo.lock` follows, open a PR and merge it.
@@ -98,4 +118,4 @@ Without `APPLE_DEVID_CERT` the build stays unsigned; without `APPLE_APP_PASSWORD
 | Fedora COPR | COPR project with a spec file; builds from the release archives |
 | Arch User Repository | `hippo-bin` PKGBUILD that downloads the release archives |
 | Nix | PR to nixpkgs |
-| winget, Scoop | A release that carries `hippo-<version>-windows-x64.zip`; then a winget manifest PR and a Scoop bucket that point at it |
+| winget | Manifests come with each release; submit them (one-time setup item 11) |
