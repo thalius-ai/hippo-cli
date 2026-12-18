@@ -1,7 +1,7 @@
 //! Token storage: the macOS Keychain on macOS; elsewhere, and when the Keychain
-//! is unavailable, a file in the config directory.
-//! On Linux the file is 0600 in a 0700 directory. On Windows it sits in the
-//! user's profile (%APPDATA%\thalius\hippo\config), whose default permissions
+//! is unavailable, a file only the user can read (see `config::secrets_dir`).
+//! On Linux the file is 0600 in a 0700 directory. On Windows it sits in the local,
+//! non-roaming profile (%LOCALAPPDATA%\thalius\hippo\data), whose default permissions
 //! let only that user, SYSTEM and Administrators read it; hippo does not change them.
 //! `HIPPO_TOKEN_STORE=file` forces the file.
 
@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::config_dir;
+use crate::config::secrets_dir;
 use crate::error::{Error, Result};
 
 #[cfg(target_os = "macos")]
@@ -117,7 +117,7 @@ impl TokenStore {
                 }
             })
             .collect();
-        Ok(config_dir()?.join(format!("{}-{safe}.json", self.prefix)))
+        Ok(secrets_dir()?.join(format!("{}-{safe}.json", self.prefix)))
     }
 
     pub async fn load_raw(&self) -> Result<Option<String>> {

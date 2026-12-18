@@ -83,6 +83,25 @@ pub fn config_dir() -> Result<PathBuf> {
     Ok(dirs()?.config_dir().to_path_buf())
 }
 
+/// Where the sign-in and AI keys go when they are not in the Keychain. On Windows the
+/// local, non-roaming profile (%LOCALAPPDATA%\thalius\hippo\data), so they never follow
+/// a roaming profile to other computers; elsewhere the config directory.
+/// HIPPO_CONFIG_DIR overrides both.
+pub fn secrets_dir() -> Result<PathBuf> {
+    if let Ok(dir) = std::env::var("HIPPO_CONFIG_DIR") {
+        return Ok(PathBuf::from(dir));
+    }
+    Ok(default_secrets_dir(&dirs()?))
+}
+
+fn default_secrets_dir(dirs: &ProjectDirs) -> PathBuf {
+    if cfg!(windows) {
+        dirs.data_local_dir().to_path_buf()
+    } else {
+        dirs.config_dir().to_path_buf()
+    }
+}
+
 /// Non-secret state: the registered public client id per authorization server.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ConfigFile {
@@ -127,16 +146,32 @@ mod tests {
         assert!(parse_api_url("file:///etc/passwd").is_err());
     }
 
-    /// On Windows settings and the sign-in live in the user's roaming profile,
-    /// %APPDATA%\thalius\hippo\config, as the README and the man page say.
+    /// On Windows settings live in the roaming profile (%APPDATA%\thalius\hippo\config)
+    /// and the sign-in in the local one (%LOCALAPPDATA%\thalius\hippo\data), as the
+    /// README and the man page say.
     #[cfg(windows)]
     #[test]
-    fn windows_config_dir_is_in_appdata() {
-        let appdata = PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA"));
+    fn windows_dirs_are_appdata_and_localappdata() {
+        let env = |k: &str| PathBuf::from(std::env::var_os(k).expect(k));
+        let d = dirs().unwrap();
         assert_eq!(
-            dirs().unwrap().config_dir(),
-            appdata.join("thalius").join("hippo").join("config")
+            d.config_dir(),
+            env("APPDATA").join("thalius").join("hippo").join("config")
         );
+        assert_eq!(
+            default_secrets_dir(&d),
+            env("LOCALAPPDATA")
+                .join("thalius")
+                .join("hippo")
+                .join("data")
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn secrets_stay_with_the_config_off_windows() {
+        let d = dirs().unwrap();
+        assert_eq!(default_secrets_dir(&d), d.config_dir());
     }
 
     #[test]

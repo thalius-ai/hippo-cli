@@ -186,7 +186,12 @@ fn extra_sections() -> Roff {
     item(
         &mut r,
         "~/.config/hippo/ (Linux), ~/Library/Application Support/ai.thalius.hippo/ (macOS), %APPDATA%\\thalius\\hippo\\config\\ (Windows)",
-        "Settings (config.json) and, on Linux and Windows, the sign-in (tokens-<profile>_<host>.json, readable only by you).",
+        "Settings (config.json) and, on Linux, the sign-in (tokens-<profile>_<host>.json, readable only by you).",
+    );
+    item(
+        &mut r,
+        "%LOCALAPPDATA%\\thalius\\hippo\\data\\ (Windows)",
+        "The sign-in on Windows (tokens-<profile>_<host>.json), in the local profile that only you can read and that never roams to other computers.",
     );
     item(
         &mut r,

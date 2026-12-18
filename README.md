@@ -110,6 +110,8 @@ Windows 10 or 11, on x64.
 
 | Way | Command | Status |
 | --- | --- | --- |
+| Scoop | `scoop bucket add thalius https://github.com/thalius-ai/scoop-bucket` then `scoop install thalius/hippo` | Coming with the next release |
+| winget | `winget install Thalius.Hippo` | Coming with the next release |
 | Download | `hippo-<version>-windows-x64.zip` from [Releases](https://github.com/thalius-ai/hippo-cli/releases) | Coming with the next release |
 | WSL | Run the Linux version in [WSL](https://learn.microsoft.com/windows/wsl/install), the Windows Subsystem for Linux | **Available** |
 | From source | [Build from source](#build-from-source) | **Available** |
@@ -168,7 +170,6 @@ Planned, so hippo can be installed with each system's own tools:
 | Fedora COPR | `sudo dnf copr enable thalius/hippo && sudo dnf install hippo` |
 | Arch User Repository | `yay -S hippo-bin` |
 | Nix | `nix profile install nixpkgs#hippo` |
-| winget, Scoop | With the Windows version |
 
 ---
 
@@ -210,7 +211,7 @@ hippo status    # sign-in, plan and credits
 hippo logout    # sign out and revoke this computer's access
 ```
 
-**Where the sign-in is kept:** in the macOS Keychain on a Mac. On Linux, in `~/.config/hippo/`, in a file only your user can read. On Windows, in `%APPDATA%\thalius\hippo\config\`, in your user profile, which only you, Windows itself (SYSTEM) and the computer's administrators can read. hippo never prints or logs it.
+**Where the sign-in is kept:** in the macOS Keychain on a Mac. On Linux, in `~/.config/hippo/`, in a file only your user can read. On Windows, in `%LOCALAPPDATA%\thalius\hippo\data\`, in the local part of your user profile: only you, Windows itself (SYSTEM) and the computer's administrators can read it, and it never roams to other computers. hippo never prints or logs it.
 
 **Several accounts or workspaces:** give each its own profile.
 
@@ -472,9 +473,11 @@ Homebrew and apt install them for you. After npm, the install script or a downlo
 | npm | `npm update -g @thalius/hippo` | `npm uninstall -g @thalius/hippo` |
 | Install script | Run the script again | `rm ~/.local/bin/hippo` |
 | From source | Run the `cargo install` line again | `cargo uninstall hippo-cli` |
+| Scoop | `scoop update hippo` | `scoop uninstall hippo` |
+| winget | `winget upgrade Thalius.Hippo` | `winget uninstall Thalius.Hippo` |
 | Windows download | Unzip the new version over the old one | Delete the folder with `hippo.exe` and take it off your `PATH` |
 
-Run `hippo logout` first if you also want to revoke this computer's access. Settings live in `~/.config/hippo/` on Linux, `~/Library/Application Support/ai.thalius.hippo/` on macOS and `%APPDATA%\thalius\hippo\config\` on Windows.
+Run `hippo logout` first if you also want to revoke this computer's access. Settings live in `~/.config/hippo/` on Linux, `~/Library/Application Support/ai.thalius.hippo/` on macOS and `%APPDATA%\thalius\hippo\config\` on Windows, where the sign-in is in `%LOCALAPPDATA%\thalius\hippo\data\`.
 
 ---
 
