@@ -29,15 +29,18 @@ pub enum Verdict {
     LinkOnly,
     /// A type Hippocampus does not take.
     OtherType,
+    /// An editor's owner or lock file, a temporary or a system file: never imported.
+    TempOrSystem,
 }
 
 impl Verdict {
-    const ALL: [Verdict; 5] = [
+    const ALL: [Verdict; 6] = [
         Verdict::Import,
         Verdict::Download,
         Verdict::OnlineOnly,
         Verdict::LinkOnly,
         Verdict::OtherType,
+        Verdict::TempOrSystem,
     ];
 
     fn key(self) -> &'static str {
@@ -47,6 +50,7 @@ impl Verdict {
             Verdict::OnlineOnly => "online_only_left_out",
             Verdict::LinkOnly => "link_only",
             Verdict::OtherType => "type_not_taken",
+            Verdict::TempOrSystem => "temporary_or_system",
         }
     }
 
@@ -57,12 +61,15 @@ impl Verdict {
             Verdict::OnlineOnly => "online only, left out",
             Verdict::LinkOnly => "Google Docs link, left out",
             Verdict::OtherType => "other type, left out",
+            Verdict::TempOrSystem => "temporary or system file, left out",
         }
     }
 }
 
 pub fn verdict(path: &Path, online_only: bool, download: bool, accepted: &[String]) -> Verdict {
-    if clouds::link_file(path) {
+    if ingest::temp_or_system(path) {
+        Verdict::TempOrSystem
+    } else if clouds::link_file(path) {
         Verdict::LinkOnly
     } else if ingest::refuse_type(path, accepted).is_some() {
         Verdict::OtherType
@@ -83,7 +90,7 @@ pub fn dry_run(
     json: bool,
 ) -> anyhow::Result<()> {
     let accepted: Vec<String> = USUAL_TYPES.iter().map(|t| t.to_string()).collect();
-    let rows: Vec<(PathBuf, Verdict, u64)> = ingest::collect(paths, recursive, None)?
+    let rows: Vec<(PathBuf, Verdict, u64)> = ingest::collect(paths, recursive, None, true)?
         .into_iter()
         .map(|f| {
             let peek = clouds::peek(&f);
@@ -119,7 +126,7 @@ pub fn dry_run(
             continue;
         }
         let bytes: u64 = of(v).map(|(_, _, b)| b).sum();
-        println!("  {:<32} {n:>6}  {}", v.label(), size(bytes));
+        println!("  {:<36} {n:>6}  {}", v.label(), size(bytes));
     }
     for v in Verdict::ALL {
         let n = of(v).count();
@@ -170,7 +177,8 @@ pub struct Count {
     pub more: bool,
 }
 
-/// Counts the files under `dir` (hidden ones skipped, links not followed), up to `limit`.
+/// Counts the files under `dir` up to `limit`: hidden folders, temporary and system
+/// files are skipped, links are not followed.
 pub fn count(dir: &Path, limit: usize, online_size: impl Fn(&Path) -> Option<u64>) -> Count {
     let mut c = Count::default();
     let mut stack = vec![dir.to_path_buf()];
@@ -179,15 +187,14 @@ pub fn count(dir: &Path, limit: usize, online_size: impl Fn(&Path) -> Option<u64
             continue;
         };
         for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() {
-                stack.push(e.path());
+                if !e.file_name().to_string_lossy().starts_with('.') {
+                    stack.push(e.path());
+                }
                 continue;
             }
-            if !ft.is_file() {
+            if !ft.is_file() || ingest::temp_or_system(&e.path()) {
                 continue;
             }
             if c.local + c.online + c.links >= limit {
@@ -321,6 +328,19 @@ mod tests {
             verdict(Path::new("a.exe"), true, false, &acc),
             Verdict::OtherType
         );
+        for temp in [
+            "~$a.pdf",
+            "~WRL0001.tmp",
+            ".DS_Store",
+            "._a.pdf",
+            "Thumbs.db",
+        ] {
+            assert_eq!(
+                verdict(Path::new(temp), false, true, &acc),
+                Verdict::TempOrSystem,
+                "{temp}"
+            );
+        }
     }
 
     #[test]
@@ -328,7 +348,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hippo-count-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
-        for f in ["a.pdf", "b.pdf", "sub/c.pdf", "sub/Plan.gdoc", ".hidden"] {
+        for f in [
+            "a.pdf",
+            "b.pdf",
+            "sub/c.pdf",
+            "sub/Plan.gdoc",
+            ".hidden",
+            "~$a.pdf",
+            "sub/desktop.ini",
+        ] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         // b.pdf stands in for an online-only file of 2 MB.

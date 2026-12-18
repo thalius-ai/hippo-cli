@@ -180,6 +180,10 @@ impl Picker {
                     // Metadata only: looking at an online-only file never downloads it.
                     let peek = clouds::peek(&path);
                     let is_dir = peek.is_some_and(|p| p.is_dir);
+                    // Office owner files, ~*.tmp, Thumbs.db, desktop.ini: never shown.
+                    if !is_dir && ingest::temp_or_system(&path) {
+                        continue;
+                    }
                     let online_only = peek.is_some_and(|p| p.online_only);
                     let link_only = !is_dir && clouds::link_file(&path);
                     let accepted =
@@ -361,6 +365,28 @@ fn drives() -> Vec<(String, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hides_temporary_and_system_files() {
+        let dir = std::env::temp_dir().join(format!("hippo-picker-temp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "Plan.pdf",
+            "~$Plan.pdf",
+            "~WRL0001.tmp",
+            "Thumbs.db",
+            ".DS_Store",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let acc = vec!["pdf".to_string()];
+        let mut p = Picker::with_clouds(dir.clone(), vec![], &acc);
+        p.go(dir.clone(), &acc);
+        let names: Vec<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Plan.pdf"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn marks_and_navigates() {

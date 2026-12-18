@@ -39,9 +39,11 @@ if [ -z "$paths" ]; then
 fi
 
 section "macOS's own count, for comparison (stat flags, no file opened)"
-# SF_DATALESS = 0x40000000: the file's content is still in the cloud.
+# SF_DATALESS = 0x40000000: the file's content is still in the cloud. Hidden, temporary
+# and system files are left out, as hippo does; Google Docs links count as files here.
 printf '%s\n' "$paths" | while IFS= read -r d; do
-  find "$d" -type f ! -path '*/.*' -exec stat -f '%Xf' {} + 2>/dev/null |
+  find "$d" -type f ! -path '*/.*' ! -name '~$*' ! -iname '~*.tmp' \
+    ! -iname 'thumbs.db' ! -iname 'desktop.ini' -exec stat -f '%Xf' {} + 2>/dev/null |
     awk -v d="$d" '
       { s = $1; sub(/^0[xX]/, "", s); c = (length(s) >= 8) ? substr(s, length(s) - 7, 1) : "0" }
       c ~ /[4567cdefCDEF]/ { online++; next }

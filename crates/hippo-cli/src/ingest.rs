@@ -41,16 +41,19 @@ impl Stage {
     }
 }
 
-/// Expands the given paths into files (folders only with `recursive`). Skips hidden files.
+/// Expands the given paths into files (folders only with `recursive`). Skips hidden
+/// folders, and temporary and system files ([`temp_or_system`]).
 pub fn collect_files(paths: &[PathBuf], recursive: bool) -> Result<Vec<PathBuf>, Error> {
-    collect(paths, recursive, Some(MAX_FILES))
+    collect(paths, recursive, Some(MAX_FILES), false)
 }
 
-/// Like [`collect_files`]; `max` None takes any number of files (for a dry run).
+/// Like [`collect_files`]; `max` None takes any number of files, and `keep_temp` keeps
+/// temporary and system files so that a dry run can show them.
 pub fn collect(
     paths: &[PathBuf],
     recursive: bool,
     max: Option<usize>,
+    keep_temp: bool,
 ) -> Result<Vec<PathBuf>, Error> {
     let mut out = Vec::new();
     for p in paths {
@@ -58,7 +61,9 @@ pub fn collect(
         let meta = hippo_core::clouds::peek(p)
             .ok_or_else(|| Error::InvalidInput(format!("No such file: {}", p.display())))?;
         if !meta.is_dir {
-            out.push(p.clone());
+            if keep_temp || !temp_or_system(p) {
+                out.push(p.clone());
+            }
         } else {
             if !recursive {
                 return Err(Error::InvalidInput(format!(
@@ -66,7 +71,7 @@ pub fn collect(
                     p.display()
                 )));
             }
-            walk(p, &mut out)?;
+            walk(p, keep_temp, &mut out)?;
         }
         if max.is_some_and(|m| out.len() > m) {
             return Err(Error::InvalidInput(format!(
@@ -80,22 +85,35 @@ pub fn collect(
     Ok(out)
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Error> {
+fn walk(dir: &Path, keep_temp: bool, out: &mut Vec<PathBuf>) -> Result<(), Error> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
-        let name = e.file_name();
-        if name.to_string_lossy().starts_with('.') {
-            continue;
-        }
+        let hidden = e.file_name().to_string_lossy().starts_with('.');
         let ft = e.file_type()?;
         if ft.is_dir() {
-            walk(&e.path(), out)?;
-        } else if ft.is_file() {
+            if !hidden {
+                walk(&e.path(), keep_temp, out)?;
+            }
+        } else if ft.is_file() && (keep_temp || !temp_or_system(&e.path())) {
             out.push(e.path());
         }
     }
     Ok(())
+}
+
+/// Files an editor, the system or a sync app leaves next to documents; never imported:
+/// hidden files (`.DS_Store`, AppleDouble `._*`, LibreOffice `.~lock.*`), Office owner
+/// files (`~$*`), `~*.tmp` temporary files, `Thumbs.db` and `desktop.ini`.
+pub fn temp_or_system(path: &Path) -> bool {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_lowercase()) else {
+        return false;
+    };
+    name.starts_with('.')
+        || name.starts_with("~$")
+        || (name.starts_with('~') && name.ends_with(".tmp"))
+        || name == "thumbs.db"
+        || name == "desktop.ini"
 }
 
 pub fn file_name(p: &Path) -> String {
@@ -338,6 +356,62 @@ mod tests {
         assert!(collect_files(std::slice::from_ref(&dir), false).is_err());
         let files = collect_files(std::slice::from_ref(&dir), true).unwrap();
         assert_eq!(files.len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn knows_temporary_and_system_files() {
+        for name in [
+            "~$Budget plan.docx",
+            "~$ARTERLY.XLSX",
+            ".~lock.Report.odt#",
+            "~WRL0001.tmp",
+            "~DF1A2B.TMP",
+            ".DS_Store",
+            "._Report.pdf",
+            ".hidden.pdf",
+            "Thumbs.db",
+            "desktop.ini",
+            "Desktop.ini",
+        ] {
+            assert!(temp_or_system(Path::new(name)), "{name}");
+        }
+        for name in [
+            "Budget plan.docx",
+            "~notes.md",
+            "report.tmp.pdf",
+            "a~$b.docx",
+        ] {
+            assert!(!temp_or_system(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn temporary_files_are_never_collected_but_a_dry_run_sees_them() {
+        let dir = std::env::temp_dir().join(format!("hippo-ingest-temp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        for f in [
+            "Plan.docx",
+            "~$Plan.docx",
+            "sub/Notes.md",
+            "sub/~WRL0001.tmp",
+            "sub/Thumbs.db",
+            ".DS_Store",
+            ".git/config.md",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let root = std::slice::from_ref(&dir);
+        let files = collect_files(root, true).unwrap();
+        assert_eq!(files, [dir.join("Plan.docx"), dir.join("sub/Notes.md")]);
+        // Named one by one, an owner file is still left out.
+        assert!(collect_files(&[dir.join("~$Plan.docx")], false).is_err());
+        // The dry run keeps them to show them, but never looks into hidden folders.
+        let all = collect(root, true, None, true).unwrap();
+        assert_eq!(all.len(), 6);
+        assert!(!all.iter().any(|f| f.starts_with(dir.join(".git"))));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
