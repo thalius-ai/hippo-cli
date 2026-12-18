@@ -5,6 +5,7 @@ mod ingest;
 mod man;
 mod model;
 mod output;
+mod preview;
 mod tui;
 
 use std::path::PathBuf;
@@ -121,11 +122,19 @@ enum Command {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
         /// Folder to import into (created if it does not exist).
-        #[arg(long, short)]
-        folder: String,
+        #[arg(long, short, required_unless_present = "dry_run")]
+        folder: Option<String>,
         /// Import every file inside the given folders.
         #[arg(long, short)]
         recursive: bool,
+        /// Also import online-only files of Google Drive, OneDrive, Dropbox or iCloud Drive:
+        /// the cloud app downloads each one first. Without this they are left out.
+        #[arg(long)]
+        download: bool,
+        /// Only show what would be imported and what would be left out. Nothing is
+        /// imported or downloaded, and no credits are used.
+        #[arg(long)]
+        dry_run: bool,
         /// Return after the upload; do not wait for the import to finish.
         #[arg(long)]
         no_wait: bool,
@@ -163,6 +172,14 @@ enum Command {
         /// JSON body for POST.
         #[arg(long, short)]
         data: Option<String>,
+    },
+    /// The cloud drives that sync to this computer (Google Drive, OneDrive, Dropbox, iCloud Drive, Box).
+    #[command(hide = true)]
+    Places {
+        /// Also count each drive's files: on this computer or online only. Reads names
+        /// and sizes only; no file is opened or downloaded.
+        #[arg(long)]
+        count: bool,
     },
     /// Print shell completions (bash, zsh, fish, elvish, powershell).
     Completions { shell: Shell },
@@ -282,8 +299,22 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             paths,
             folder,
             recursive,
+            download,
+            dry_run,
             no_wait,
-        } => ingest::run(&client, &paths, &folder, recursive, !no_wait, json).await,
+        } => {
+            if dry_run {
+                return preview::dry_run(&paths, recursive, download, json);
+            }
+            let folder = folder.unwrap_or_default();
+            let opts = ingest::Options {
+                recursive,
+                download,
+                wait: !no_wait,
+                json,
+            };
+            ingest::run(&client, &paths, &folder, opts).await
+        }
         Command::Job { id } => commands::job(&client, &id, json).await,
         Command::Info { id } => commands::info(&client, &id, json).await,
         Command::Pdf { id, output, force } => {
@@ -293,6 +324,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Api { method, path, data } => {
             commands::api(&client, &method, &path, data.as_deref()).await
         }
+        Command::Places { count } => preview::places(count, json),
         Command::Completions { .. } | Command::Man { .. } => Ok(()),
     }
 }
