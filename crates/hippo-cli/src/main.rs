@@ -32,7 +32,7 @@ Environment:
 /// It signs in as you, sees exactly what you can see in the web app, and works the same in scripts
 /// (--json, stable exit codes) and in the full-screen app, hippo cli.
 #[derive(Parser)]
-#[command(name = "hippo", version, about, after_help = AFTER_HELP, propagate_version = true)]
+#[command(name = "hippo", bin_name = "hippo", version, about, after_help = AFTER_HELP, propagate_version = true)]
 struct Cli {
     /// Print machine-readable JSON instead of text.
     #[arg(long, global = true)]

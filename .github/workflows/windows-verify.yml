@@ -45,6 +45,7 @@ jobs:
           hippo=target/release/hippo.exe
           "$hippo" --version
           "$hippo" --help
+          "$hippo" --help | grep -q 'Usage: hippo \[OPTIONS\]'
           "$hippo" status; echo "status exit $?"
           "$hippo" completions powershell > "$RUNNER_TEMP/hippo.ps1"
           head -5 "$RUNNER_TEMP/hippo.ps1"
@@ -61,7 +62,6 @@ jobs:
         shell: pwsh
         run: |
           . "$env:RUNNER_TEMP\hippo.ps1"
-          Get-ArgumentCompleter -Native -ErrorAction SilentlyContinue | Out-String
           $r = TabExpansion2 -inputScript 'hippo st' -cursorColumn 8
           $r.CompletionMatches | ForEach-Object CompletionText
           if (-not ($r.CompletionMatches.CompletionText -contains 'status')) { exit 1 }
