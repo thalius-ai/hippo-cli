@@ -1,5 +1,6 @@
 # Release: a tag v* on main builds, signs and publishes hippo to GitHub Releases,
 # Homebrew (thalius-ai/homebrew-tap), npm (@thalius/hippo) and the apt repository.
+# The Windows zip goes to GitHub Releases only.
 # Every third-party action is pinned to a commit. Secrets are only read by the
 # publish jobs, never by steps that install dependencies.
 name: release
@@ -60,6 +61,32 @@ jobs:
           path: target/${{ matrix.target }}/dist/hippo
           if-no-files-found: error
 
+  # hippo.exe for Windows x64, packed on Windows so the PowerShell completions come from
+  # the binary itself. Not code-signed yet.
+  windows:
+    needs: check
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-pc-windows-msvc && rustup default "$RUST_VERSION"
+      - run: cargo build --locked --profile dist --target x86_64-pc-windows-msvc
+      - name: Zip
+        run: |
+          version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          name="hippo-$version-windows-x64"
+          mkdir -p "stage/$name/completions" dist-windows
+          cp target/x86_64-pc-windows-msvc/dist/hippo.exe README.md LICENSE "stage/$name/"
+          "stage/$name/hippo.exe" --version
+          "stage/$name/hippo.exe" completions powershell > "stage/$name/completions/hippo.ps1"
+          (cd stage && 7z a -tzip -mx=9 "../dist-windows/$name.zip" "$name" > /dev/null)
+          7z l "dist-windows/$name.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: dist-windows, path: dist-windows, if-no-files-found: error }
+
   package:
     needs: build
     runs-on: macos-15
@@ -103,7 +130,7 @@ jobs:
         with: { name: debs, path: debs, if-no-files-found: error }
 
   github-release:
-    needs: [package, deb]
+    needs: [package, deb, windows]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -112,7 +139,7 @@ jobs:
       attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: out, merge-multiple: true, pattern: "{dist,debs}" }
+        with: { path: out, merge-multiple: true, pattern: "{dist,debs,dist-windows}" }
       - run: cd out && sha256sum * > SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: "out/*" }

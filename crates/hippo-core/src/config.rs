@@ -127,6 +127,18 @@ mod tests {
         assert!(parse_api_url("file:///etc/passwd").is_err());
     }
 
+    /// On Windows settings and the sign-in live in the user's roaming profile,
+    /// %APPDATA%\thalius\hippo\config, as the README and the man page say.
+    #[cfg(windows)]
+    #[test]
+    fn windows_config_dir_is_in_appdata() {
+        let appdata = PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA"));
+        assert_eq!(
+            dirs().unwrap().config_dir(),
+            appdata.join("thalius").join("hippo").join("config")
+        );
+    }
+
     #[test]
     fn api_url_gets_trailing_slash() {
         let u = parse_api_url("https://example.com/api/v1").unwrap();

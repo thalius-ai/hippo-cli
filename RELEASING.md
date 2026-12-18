@@ -14,6 +14,7 @@ The owner's checklist: what to set up once so a release reaches every channel, a
 | 6 | Apt signing key, private key in secret `APT_GPG_KEY` | GitHub secrets | apt repository | ☑ (fingerprint 9FBB A06D 114D 2A1C 5452 072F 618E FAB6 C7CE CEC8) |
 | 7 | R2 bucket served at `apt.thalius.ai`, API token in secrets | Cloudflare | apt repository | Bucket `hippo-apt`, domain, `R2_ACCOUNT_ID`, `APT_R2_BUCKET` ☑ · token ☐ |
 | 8 | Developer ID certificate (personal account for now) and notarization password in secrets | developer.apple.com | Signed macOS downloads, no Gatekeeper warning | Key, team, Apple ID ☑ · certificate, app password ☐ |
+| 9 | Windows code-signing certificate (not set up; the Windows zip ships unsigned) | A certificate authority or Azure Trusted Signing | Signed `hippo.exe`, fewer SmartScreen warnings | ☐ |
 
 The release workflow skips any channel whose secrets are missing and says so, so a release can go out before every item is ticked.
 
@@ -97,4 +98,4 @@ Without `APPLE_DEVID_CERT` the build stays unsigned; without `APPLE_APP_PASSWORD
 | Fedora COPR | COPR project with a spec file; builds from the release archives |
 | Arch User Repository | `hippo-bin` PKGBUILD that downloads the release archives |
 | Nix | PR to nixpkgs |
-| winget, Scoop | A Windows build first |
+| winget, Scoop | A release that carries `hippo-<version>-windows-x64.zip`; then a winget manifest PR and a Scoop bucket that point at it |

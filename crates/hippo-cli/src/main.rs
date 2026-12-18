@@ -182,6 +182,12 @@ fn main() -> ExitCode {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
+    // Windows 10 consoles show colours only once virtual-terminal processing is on;
+    // where it cannot be turned on, print plain text instead of escape codes.
+    #[cfg(windows)]
+    if !ratatui::crossterm::ansi_support::supports_ansi() {
+        owo_colors::set_override(false);
+    }
     let cli = Cli::parse();
     if cli.no_color {
         owo_colors::set_override(false);

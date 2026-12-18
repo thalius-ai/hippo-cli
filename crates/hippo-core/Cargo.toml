@@ -20,6 +20,8 @@ url.workspace = true
 
 # The macOS Keychain. On Linux the sign-in lives in a 0600 file (as gh, gcloud and
 # kubectl do): the Secret Service client crates currently fail the cargo-deny audit.
+# On Windows it lives in a file in the user's profile (%APPDATA%), which only that user,
+# SYSTEM and Administrators can read; Credential Manager caps a secret at 2,560 bytes.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring.workspace = true
 

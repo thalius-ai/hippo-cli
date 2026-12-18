@@ -764,8 +764,15 @@ async fn gemini_stream(res: reqwest::Response, push: &mut impl FnMut(&str)) -> R
 /// Claude models Vertex AI serves (each must be enabled in the project's Model Garden).
 const VERTEX_CLAUDE: [&str; 3] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
+/// The gcloud command. On Windows the Cloud SDK installs a batch file, which
+/// Command finds only by its full name.
+#[cfg(windows)]
+const GCLOUD: &str = "gcloud.cmd";
+#[cfg(not(windows))]
+const GCLOUD: &str = "gcloud";
+
 fn run_gcloud(args: &[&str]) -> std::result::Result<String, String> {
-    let out = std::process::Command::new("gcloud")
+    let out = std::process::Command::new(GCLOUD)
         .args(args)
         .output()
         .map_err(|_| "the gcloud command is not installed".to_string())?;
@@ -1053,6 +1060,14 @@ pub fn question_with_extracts(question: &str, extracts: &[(String, String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// gcloud is found under its own name: gcloud.cmd on Windows.
+    #[test]
+    #[ignore = "needs the gcloud CLI installed"]
+    fn gcloud_command_runs() {
+        let out = run_gcloud(&["--version"]).expect("gcloud runs");
+        assert!(out.contains("Google Cloud SDK"), "{out}");
+    }
 
     #[test]
     fn providers_parse() {

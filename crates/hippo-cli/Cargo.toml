@@ -22,6 +22,7 @@ clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
 comfy-table.workspace = true
+directories.workspace = true
 indicatif.workspace = true
 owo-colors.workspace = true
 ratatui.workspace = true
@@ -32,3 +33,7 @@ webbrowser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+# The drive letters for the Import view's "This PC" list.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

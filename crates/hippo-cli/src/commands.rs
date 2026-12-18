@@ -490,7 +490,21 @@ pub fn safe_filename(title: &str) -> String {
     if name.is_empty() {
         name = "document".into();
     }
+    if windows_device_name(&name) {
+        name.insert(0, '_');
+    }
     format!("{name}.pdf")
+}
+
+/// CON, NUL, COM1… are devices on Windows, even with an extension: "NUL.pdf" saves nothing.
+fn windows_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or("").trim_end();
+    let upper = base.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0')
 }
 
 pub async fn api(
@@ -525,6 +539,11 @@ mod tests {
         assert_eq!(safe_filename("../../etc/passwd"), "_.._etc_passwd.pdf");
         assert_eq!(safe_filename("Lease: HQ.pdf"), "Lease_ HQ.pdf");
         assert_eq!(safe_filename(""), "document.pdf");
+        assert_eq!(safe_filename("con"), "_con.pdf");
+        assert_eq!(safe_filename("NUL.notes"), "_NUL.notes.pdf");
+        assert_eq!(safe_filename("COM1"), "_COM1.pdf");
+        assert_eq!(safe_filename("COM10"), "COM10.pdf");
+        assert_eq!(safe_filename("Console"), "Console.pdf");
     }
 
     #[test]

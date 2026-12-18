@@ -817,6 +817,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "comfy-table",
+ "directories",
  "hippo-core",
  "indicatif",
  "libc",
@@ -826,6 +827,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "webbrowser",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
