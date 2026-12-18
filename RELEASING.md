@@ -28,8 +28,10 @@ The release workflow skips any channel whose secrets are missing and says so, so
 
 1. Sign in at npmjs.com with two-factor authentication on.
 2. Create the free organisation `thalius` (Add organisation, unlimited public packages).
-3. For each package, add a trusted publisher of type GitHub Actions: organisation `thalius-ai`, repository `hippo-cli`, workflow `release.yml`. Packages: `@thalius/hippo`, `@thalius/hippo-darwin-arm64`, `@thalius/hippo-darwin-x64`, `@thalius/hippo-linux-x64`, `@thalius/hippo-linux-arm64`.
-4. Release within 48 hours: npm drops a trusted publisher that is not used in that time. If it lapses, add it again.
+3. For each package, add a trusted publisher of type GitHub Actions: organisation `thalius-ai`, repository `hippo-cli`, workflow `release.yml`, and leave "Allow npm publish" unticked (staged publishing only). Packages: `@thalius/hippo`, `@thalius/hippo-darwin-arm64`, `@thalius/hippo-darwin-x64`, `@thalius/hippo-linux-x64`, `@thalius/hippo-linux-arm64`.
+4. Set the repository variable `NPM_PUBLISH` to `true`.
+5. Release within 2 days: npm drops a new trusted publisher that is not used in that time. If it lapses, add it again.
+6. After each release, approve the 5 staged versions on npmjs.com (your avatar → Staged Packages) with your security key: the 4 platform packages first, then `@thalius/hippo`.
 
 No npm token is stored anywhere; npm checks that the publish comes from this repository's release workflow.
 
@@ -83,7 +85,7 @@ Without `APPLE_DEVID_CERT` the build stays unsigned; without `APPLE_APP_PASSWORD
 4. Watch Actions → release. When it is green:
    - [Releases](https://github.com/thalius-ai/hippo-cli/releases) has the archives, `.deb` files, `install.sh` and `SHA256SUMS`;
    - `brew install thalius-ai/tap/hippo` works;
-   - `npm view @thalius/hippo version` shows the new version;
+   - after you approve the staged versions, `npm view @thalius/hippo version` shows the new version;
    - `curl -fsSL https://apt.thalius.ai/dists/stable/InRelease` answers.
 5. In the README, change each channel that now works from "Coming soon" to its plain command.
 
