@@ -59,12 +59,6 @@ pub fn download_of(files: &[PathBuf], online_bytes: impl Fn(&Path) -> Option<u64
     d
 }
 
-/// The size of a file when it is online only, else None.
-pub fn online_bytes(path: &Path) -> Option<u64> {
-    let meta = std::fs::metadata(path).ok()?;
-    clouds::online_only(&meta).then_some(meta.len())
-}
-
 pub fn size(bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
     if bytes >= 1024 * MB {
@@ -138,8 +132,11 @@ impl Picker {
         for c in &self.clouds {
             self.entries.push(place(c.label(), c.path.clone()));
         }
+        // Every drive (Windows), except one already listed as a cloud drive (Google Drive, G:).
         for (name, path) in drives() {
-            self.entries.push(place(name, path));
+            if !self.clouds.iter().any(|c| c.path == path) {
+                self.entries.push(place(name, path));
+            }
         }
         self.sel = self.sel.min(self.entries.len().saturating_sub(1));
     }
@@ -180,10 +177,13 @@ impl Picker {
                         continue;
                     }
                     let path = e.path();
-                    let is_dir = path.is_dir();
-                    let accepted = is_dir || ingest::refuse_type(&path, accepted).is_none();
-                    let online_only = !is_dir && online_bytes(&path).is_some();
+                    // Metadata only: looking at an online-only file never downloads it.
+                    let peek = clouds::peek(&path);
+                    let is_dir = peek.is_some_and(|p| p.is_dir);
+                    let online_only = peek.is_some_and(|p| p.online_only);
                     let link_only = !is_dir && clouds::link_file(&path);
+                    let accepted =
+                        is_dir || (!link_only && ingest::refuse_type(&path, accepted).is_none());
                     self.entries.push(FsEntry {
                         name,
                         path,

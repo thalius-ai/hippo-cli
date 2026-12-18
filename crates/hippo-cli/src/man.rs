@@ -108,6 +108,11 @@ fn extra_sections() -> Roff {
     );
     example(
         &mut r,
+        "See what an import from a cloud drive would take and leave out (online-only files, Google Docs links), without importing or downloading anything:",
+        "hippo ingest ~/Library/CloudStorage/GoogleDrive-*/\"My Drive\" --recursive --dry-run",
+    );
+    example(
+        &mut r,
         "Use the answer in a script:",
         "hippo search \"renewal\" --json | jq -r '.sources[].document_title'",
     );

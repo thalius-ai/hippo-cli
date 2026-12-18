@@ -1,0 +1,44 @@
+# Temporary, for PR #5 (cloud drives): a macOS universal test binary of this branch,
+# with scripts/mac-cloud-test.sh, for checking online-only files on a real Mac.
+# Not signed or notarized. Remove before merging.
+name: mac-test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/cloud-folders]
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.93.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos-universal:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default "$RUST_VERSION"
+      - run: |
+          cargo build --locked --profile dist --target aarch64-apple-darwin
+          cargo build --locked --profile dist --target x86_64-apple-darwin
+      - name: Universal binary and the test script
+        run: |
+          mkdir -p out
+          lipo -create -output out/hippo \
+            target/aarch64-apple-darwin/dist/hippo target/x86_64-apple-darwin/dist/hippo
+          lipo -info out/hippo
+          cp scripts/mac-cloud-test.sh out/
+          chmod +x out/hippo out/mac-cloud-test.sh
+          out/hippo --version
+          out/hippo places --count
+          bash out/mac-cloud-test.sh out/hippo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hippo-macos-test
+          path: out
+          if-no-files-found: error
+          retention-days: 30

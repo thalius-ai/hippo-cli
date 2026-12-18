@@ -12,7 +12,7 @@ use crate::output::*;
 
 const POLL_EVERY: Duration = Duration::from_secs(3);
 const GIVE_UP_AFTER: Duration = Duration::from_secs(30 * 60);
-const MAX_FILES: usize = 500;
+pub const MAX_FILES: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stage {
@@ -43,13 +43,23 @@ impl Stage {
 
 /// Expands the given paths into files (folders only with `recursive`). Skips hidden files.
 pub fn collect_files(paths: &[PathBuf], recursive: bool) -> Result<Vec<PathBuf>, Error> {
+    collect(paths, recursive, Some(MAX_FILES))
+}
+
+/// Like [`collect_files`]; `max` None takes any number of files (for a dry run).
+pub fn collect(
+    paths: &[PathBuf],
+    recursive: bool,
+    max: Option<usize>,
+) -> Result<Vec<PathBuf>, Error> {
     let mut out = Vec::new();
     for p in paths {
-        let meta = std::fs::metadata(p)
-            .map_err(|_| Error::InvalidInput(format!("No such file: {}", p.display())))?;
-        if meta.is_file() {
+        // Metadata only: an online-only file is not downloaded by looking at it.
+        let meta = hippo_core::clouds::peek(p)
+            .ok_or_else(|| Error::InvalidInput(format!("No such file: {}", p.display())))?;
+        if !meta.is_dir {
             out.push(p.clone());
-        } else if meta.is_dir() {
+        } else {
             if !recursive {
                 return Err(Error::InvalidInput(format!(
                     "{} is a folder. Add --recursive to import what is inside.",
@@ -58,7 +68,7 @@ pub fn collect_files(paths: &[PathBuf], recursive: bool) -> Result<Vec<PathBuf>,
             }
             walk(p, &mut out)?;
         }
-        if out.len() > MAX_FILES {
+        if max.is_some_and(|m| out.len() > m) {
             return Err(Error::InvalidInput(format!(
                 "More than {MAX_FILES} files; import them in smaller batches."
             )));
@@ -156,7 +166,7 @@ pub fn leave_out_online(
 }
 
 fn is_online_only(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| hippo_core::clouds::online_only(&m))
+    hippo_core::clouds::online_size(path).is_some()
 }
 
 pub struct Options {

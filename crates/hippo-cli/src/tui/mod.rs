@@ -2,7 +2,7 @@
 //! The UI loop runs on a blocking thread; API and AI calls run as tokio tasks and
 //! report back over a channel, so the screen never freezes.
 
-mod files;
+pub(crate) mod files;
 mod views;
 
 use std::collections::HashMap;
@@ -13,6 +13,7 @@ use std::time::Duration;
 use hippo_core::Client;
 use hippo_core::ai::{self, AiConfig, Provider};
 use hippo_core::api::SearchRequest;
+use hippo_core::clouds;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -906,7 +907,7 @@ impl App {
             }
         };
         let online = files::download_of(&files, |f| {
-            files::online_bytes(f).filter(|_| ingest::refuse_type(f, &self.accepted).is_none())
+            clouds::online_size(f).filter(|_| ingest::refuse_type(f, &self.accepted).is_none())
         });
         if !online.online.is_empty() {
             match download {
@@ -946,7 +947,7 @@ impl App {
                     let _ = tx.send(Msg::ImportStage(i, Stage::Failed(why)));
                     continue;
                 }
-                let first = if files::online_bytes(f).is_some() {
+                let first = if clouds::online_size(f).is_some() {
                     Stage::Downloading
                 } else {
                     Stage::Uploading
