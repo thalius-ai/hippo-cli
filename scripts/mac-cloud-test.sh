@@ -22,7 +22,9 @@ section() { printf '\n== %s ==\n' "$1"; }
 
 section "hippo"
 "$hippo" --version
-echo "binary: $(lipo -archs "$hippo" 2>/dev/null || uname -m) · this Mac: $(uname -m) · macOS $(sw_vers -productVersion 2>/dev/null)"
+# `file`, not `lipo`: lipo asks to install the developer tools on a Mac without them.
+echo "binary: $(file -b "$hippo" | head -n 1)"
+echo "this Mac: $(uname -m) · macOS $(sw_vers -productVersion 2>/dev/null)"
 
 section "Places hippo finds, with its own count (metadata only)"
 places="$("$hippo" places --count 2>&1)"
